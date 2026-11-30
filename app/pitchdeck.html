@@ -113,7 +113,7 @@
           <li>Unseen attacks still repelled: 3 novel shapes (jittered flood, 400/s overdrive, hidden-label clips) held without a signature.</li>
           <li>Hybrid key agreement: X25519 + ML-KEM-768 on every fabric link, plus X25519MLKEM768 negotiable on this TLS build. Links that cannot be hybrid say so — the assumption is stated, never assumed.</li>
           <li>Quantum-fabric trust: E91 entanglement conferences with Eve abort + a stealth-Eve leak probe.</li>
-          <li>Agentic-autonomy audited: 52/52 pen-test invariants on the watchdog layer itself.</li>
+          <li>Agentic-autonomy audited: 54/54 pen-test invariants on the watchdog layer itself.</li>
           <li>Zero dependency, no build step, no subscription — works offline.</li>
         </ul>
       </div>
@@ -162,7 +162,7 @@
     <div class="wrap"><div class="bar" style="flex-wrap:wrap">
       <div class="cell" style="min-width:210px"><div class="num">TLSv1.2+</div><div class="lbl">AEAD + PFS only; TLSv1.2 and 1.3 with hybrid X25519MLKEM768 negotiated on this build — downgrade rejected (8/8 policy invariants)</div></div>
       <div class="cell" style="min-width:210px"><div class="num">E91</div><div class="lbl">pairwise Bell-CHSH + conference key; honest S̄≈2.83 (KEY), Eve-injected ≈0.5 (ABORT)</div></div>
-      <div class="cell" style="min-width:210px"><div class="num">52/52</div><div class="lbl">agent-pen invariants: rogue impostors not adopted, control abuse 400s, forged telemetry ignored, honey-bite quarantines real liars</div></div>
+      <div class="cell" style="min-width:210px"><div class="num">54/54</div><div class="lbl">agent-pen invariants: rogue impostors not adopted, control abuse 400s, forged telemetry ignored, honey-bite quarantines real liars</div></div>
       <div class="cell" style="min-width:210px"><div class="num">3 tiers</div><div class="lbl">supervisor (peer health/restart/quarantine) + parent watchdog (re-spawn, leak guard) + browser 3D focus — one <code>nohup</code> keeps the whole mesh up</div></div>
     </div></div>
     <p class="pitch" style="margin-top:20px;font-size:11.5px">The watchdogs run autonomy <b>you can turn off</b>, honor manual start/stop, quarantine restart-thrash,
@@ -181,7 +181,7 @@
         <tr><td>Novel attacks</td><td>Repelled by statistics (proved A/B)</td><td>Matched to nearest rule/fingerprint</td></tr>
         <tr><td>Trust anchor</td><td>Your hardware + quantum fabric on your net</td><td>The provider's network &amp; key material</td></tr>
         <tr><td>Crypto posture</td><td>x25519 + ML-KEM-768 hybrid, sealed links, E91 (<b>lattice assumption stated</b>)</td><td>Managed edge TLS; origin up to you</td></tr>
-        <tr><td>Autonomy</td><td>Watchdog tiers, signed control, <b>you pen-test it</b> (52/52)</td><td>Vendor-only; control surface opaque</td></tr>
+        <tr><td>Autonomy</td><td>Watchdog tiers, signed control, <b>you pen-test it</b> (54/54)</td><td>Vendor-only; control surface opaque</td></tr>
         <tr><td>Cost / ops</td><td>Node.js ≥ 18; no build; no metering</td><td>Per-bandwidth, plan-managed</td></tr>
         <tr><td>Verifiability</td><td>23/23 self-check probes in the repo</td><td>Independent SOC audits, external</td></tr>
       </table>
@@ -201,7 +201,7 @@
         <ul>
           <li><code>node selfcheck.mjs</code> → <b>23/23 green</b> (every probe headless, no browser needed)</li>
           <li><code>node node-tests/sweep-novel.mjs</code> → 3 unseen shapes repelled vs baseline</li>
-          <li><code>node node-tests/agent-pen.mjs</code> → 52/52 adversarial invariants</li>
+          <li><code>node node-tests/agent-pen.mjs</code> → 54/54 adversarial invariants</li>
           <li><code>node node-tests/tls-hybrid.mjs</code> → 8/8 PQ-TLS policies, hybrid negotiated</li>
         </ul>
       </div>

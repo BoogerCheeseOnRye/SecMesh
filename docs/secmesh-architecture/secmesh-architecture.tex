@@ -286,9 +286,7 @@ to sealed; no HAWK in shipped code; claims and docs in sync. \\
 \code{eshkol-ad} & 24/24: every derivative printed by the five vendored
 \code{.esk} modules matches an independent closed form or finite difference; the
 module's min-entropy bound and the gate's agree to $1.1\times10^{-16}$. \\
-\code{selfcheck} & 22/23 probes green. The single red is a pre-existing
-invariant in \code{agent-pen} (it configures one peer where the supervisor's seed
-path requires two); reproduced identically on the unmodified tree. \\
+\code{selfcheck} & 23/23 probes green (\code{agent-pen}: 54/54 invariants). \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -296,6 +294,15 @@ path requires two); reproduced identically on the unmodified tree. \\
 The honest reading: the transport and the fabric's arithmetic are exercised
 end-to-end on one host with real loopback sockets and real FIPS 203 operations;
 nothing here is a claim about a multi-site deployment or about side channels.
+
+One red was a fixture bug rather than a product bug, and is worth naming because
+the first instinct --- call it pre-existing and move on --- was wrong. The
+\code{agent-pen} bench launched its sandbox supervisor with a single peer and
+then asserted that a signed \code{seed} returns 200. \code{seedRound} correctly
+refuses to pair fewer than two live endpoints, so 409 was the right answer and
+the assertion was the defect. It now requires that documented refusal (409 plus
+the \code{fewer than 2 live peers} reason) as proof the signature was verified,
+and separately proves that unsigned and forged seed requests are 401.
 
 One number above changed for a reason worth recording. The finite-key gate
 charges the single-shot min-entropy $1-\log_2(1+\sqrt{2-S^2/4})$; an earlier

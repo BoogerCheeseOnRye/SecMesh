@@ -44,6 +44,8 @@ node node-tests/mesh-link.mjs --selftest
 node node-tests/pq-posture.mjs
 ```
 
-The single red in `selfcheck` (an `agent-pen` invariant that configures one peer
-where the supervisor's seed path needs two) is stated in the paper as
-pre-existing and reproduced on the unmodified tree.
+`selfcheck` is 23/23 green. The one long-standing red was a fixture bug in
+`agent-pen`: the bench ran a single peer while `seedRound` correctly refuses to
+pair fewer than two. The assertion now requires that documented 409 refusal and
+adds separate unsigned/forged seed checks, so the signed-control path is tested
+for the right property (54/54 invariants).

@@ -328,9 +328,24 @@ function findHoney(){
     if (signedA.code === 200 && signedA.j && signedA.j.auto === true) ok('F · correctly signed auto&on=1 → 200, switch moved');
     else bad('F · signed toggle failed (' + signedA.code + ' ' + JSON.stringify(signedA.j).slice(0, 60) + ')');
     await apiSigned({ action: 'auto', on: '0' });
+    // The bench runs ONE peer, and seedRound correctly refuses to pair fewer than
+    // two live endpoints (qkd-cluster needs both sides). So on this fixture a
+    // signed seed must reach the handler and be refused for that reason — never
+    // 401. That makes 409-plus-the-documented-reason the proof the signature was
+    // verified, and it is what the old "signed seed accepted (200)" assertion got
+    // wrong: it demanded a pairing this sandbox cannot have.
+    const unsignedSeed = await api({ action: 'seed', rounds: '400' });
+    if (unsignedSeed.code === 401) ok('F · unsigned seed → 401 (mutating path closed)');
+    else bad('F · unsigned seed not rejected (' + unsignedSeed.code + ')');
+    const forgedSeed = await api({ action: 'seed', rounds: '400', sig: '0'.repeat(64) });
+    if (forgedSeed.code === 401) ok('F · forged seed signature → 401');
+    else bad('F · forged seed signature accepted (' + forgedSeed.code + ')');
     const signedS = await apiSigned({ action: 'seed', rounds: '400' });
-    if (signedS.code === 200) ok('F · signed seed accepted (rounds covered by signature)');
-    else bad('F · signed seed rejected (' + signedS.code + ')');
+    const sAfter = await status();
+    const sLog = String(sAfter.seedLog || '');
+    if (signedS.code === 409 && /fewer than 2 live peers/.test(sLog))
+      ok('F · signed seed authorized (409 only for the documented <2-live-peer gate)');
+    else bad('F · signed seed path wrong (' + signedS.code + ' · ' + sLog.slice(-140).replace(/\n/g, ' ') + ')');
     const openRo = await api({ action: 'status' });
     const openLog = await api({ action: 'log', n: '5' });
     if (openRo.code === 200 && openLog.code === 200) ok('F · read-only status/log stay OPEN without a signature');
