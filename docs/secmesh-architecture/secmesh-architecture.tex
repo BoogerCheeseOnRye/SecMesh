@@ -1,0 +1,401 @@
+% SPDX-License-Identifier: CC-BY-4.0
+% SecMesh system architecture.
+% Build:  tectonic secmesh-architecture.tex      (or pdflatex twice)
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\SecMesh}{\textsc{SecMesh}}
+\newcommand{\Esh}{\textsc{Eshkol}}
+\newcommand{\PQSI}{\textsc{SecMesh-PQSI}}
+\newcommand{\mlkem}{\textsc{ML-KEM-768}}
+\title{\SecMesh{}: A Self-Stabilizing Defense Field over\\
+Sealed Hybrid Links and a Finite-Key Entanglement Fabric}
+\author{Aarkanum Laboratories}
+\date{30 November 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\SecMesh{} is a portable, offline defense bundle for a private mesh of phones
+and single-board machines. It combines three mechanisms that are usually
+discussed separately: a self-stabilizing health field that replaces rules with
+proportional, local response; a simulated E91 entanglement fabric whose verdict
+is a finite-key stopping rule rather than a bare Bell threshold; and --- as of
+this revision --- a sealed transport that authenticates every fabric link with a
+pinned Ed25519 identity and agrees keys with an ephemeral $\mathrm{X25519}
+\oplus \mlkem{}$ hybrid. We describe the architecture as implemented, give the
+protocol and its security argument, and report the measurements the repository's
+own gates produce on a single host: six of six fabric links certify keys under
+the hybrid channel, a per-link test suite rejects pin mismatch, replay and
+tampering, and a posture gate holds the shipped claims to the code. We are
+equally explicit about what the system is not: the E91 layer is a simulator, the
+link layer is an unreviewed protocol implementing reviewed primitives, and the
+post-quantum half rests on a single lattice family that is currently the subject
+of unpublished cryptanalysis.
+\end{abstract}
+
+\section{Introduction}
+
+A private mesh assembled from consumer hardware has an awkward security budget.
+There is no central chokepoint to filter at, no operator to retune rules, and no
+assumption that the network underneath is trustworthy. \SecMesh{} was built
+around three answers to that budget.
+
+\begin{enumerate}
+  \item \textbf{Defense as a field, not a policy.} Every host carries a scalar
+        health; traffic that misbehaves moves it; a small fixed fleet of
+        defenders intercepts; a healing term restores. No signatures, no rule
+        order, and effort that scales with load.
+  \item \textbf{Trust from entanglement, priced finitely.} Pairwise links run a
+        software E91 exchange whose CHSH statistic feeds a finite-key stopping
+        rule, so the question is not ``is $S>2$'' but ``how many secret bits does
+        this block certify at failure probability $\varepsilon$''.
+  \item \textbf{A transport that is not an afterthought.} The fabric originally
+        spoke cleartext newline-delimited JSON on an open TCP port. This revision
+        replaces that wire with an authenticated, encrypted, hybrid link.
+\end{enumerate}
+
+\begin{sloppypar}
+The contribution of this paper is architectural: it states the components, the
+protocol, the threat model, and the measured behaviour of the whole, with the
+gaps left visible. The defense-field statistics are reported in
+\code{docs/secmesh-concept.md}; the finite-key derivation in
+\code{docs/secmesh-finite-key/}; the cryptographic posture in
+\code{docs/secmesh-pq-posture.md}. This document is the map that connects them.
+\end{sloppypar}
+
+\section{System overview}
+
+\subsection{Layers}
+
+\begin{center}
+\begin{tabular}{@{}p{0.06\linewidth}p{0.30\linewidth}p{0.56\linewidth}@{}}
+\toprule
+L & Component & Responsibility \\
+\midrule
+4 & \code{security\_defender.html} & Browser console: 3D fabric view, streamdeck,
+tap-inspect of real probes, per-link cards. Reads agent and peer status over HTTP;
+never fabricates an attacker. \\
+3 & \code{app/serve.js} & Static server and service manager. Boots the supervisor,
+serves the tray/CLI control API (\code{/peerctl}), proxies status. \\
+2 & \code{peer-supervisor.mjs}, \code{entangle-peer.mjs}, \code{mesh-link.mjs} &
+Watchdog, fabric peers, sealed link layer. Owns process lifecycle, device census,
+battery-aware parking, autonomous scaling, quarantine. \\
+1 & \code{entangle-qkd.mjs}, \code{mesh-guardian.mjs} & E91 finite-key engine and
+the rate-limiting defense agent. Deterministic, headless, testable. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Deployment surface}
+
+Peers are three consecutive ports: an entanglement port for inbound fabric
+links, a control port for coordinator commands, and an HTTP status port that the
+console polls. Three port families keep host peers, ADB-attached phone peers and
+the self-check sandbox from colliding ($2000x$, $2200x$, $2600x$). Phone peers
+are launched through the device's \code{launch.sh}; the host reaches them via
+\code{adb forward} and the phones reach host ports via \code{adb reverse}. The
+supervisor samples each chassis's battery and parks a device's peers below a
+low-water mark (default $20\%$), reviving them above the high-water mark
+($35\%$) --- a mesh must not be the process that empties a phone.
+
+\section{Threat model}
+
+\begin{center}
+\begin{tabular}{@{}p{0.22\linewidth}p{0.68\linewidth}@{}}
+\toprule
+Adversary & Capability and the control that answers it \\
+\midrule
+Network (Dolev--Yao) & Full control of packets on the path. Answered by the sealed
+link: transcript-signed identity, AEAD frames with a strict counter, pinned
+fingerprints. \\
+Store-now, decrypt-later & Records handshakes today. Answered by the ephemeral
+hybrid: a future break of one family does not open a recorded session whose other
+half holds. \\
+Lattice collapse & Breaks the module-lattice family behind \mlkem{}. Answered
+structurally, not cryptographically: the other half of the hybrid, the reported
+lane, and the refusal to downgrade silently. \\
+Rogue local process & Reaches loopback ports. Answered by loopback-only control
+with a bearer token, \code{Origin} refusal, and signed mutations when a secret is
+configured. \\
+Crash / leak / thrash & Not adversarial, but answers are the same: RSS ceiling,
+quarantine, restart budget, bounded logs, no unbounded line buffers. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Explicitly out of scope.} A compromised device with the identity key
+file; a wrong fingerprint accepted by the user; traffic analysis (frame sizes and
+timings remain visible); volumetric flooding upstream of the host; and any claim
+that the E91 simulator is photonic device-independent QKD.
+
+\section{The sealed link}
+
+\subsection{Handshake}
+
+Let $A$ be the dialler and $B$ the acceptor. Each holds a long-term Ed25519
+identity; ephemeral X25519 and, where the runtime provides FIPS 203, an ephemeral
+\mlkem{} key pair are generated per link. The transcript is hashed with SHA-256
+over a deterministic serialisation so both sides sign identical bytes.
+
+\begin{center}
+\begin{tabular}{@{}clll@{}}
+\toprule
+\# & Direction & Content & Bound by \\
+\midrule
+1 & $A\to B$ & $\{\text{name}_A, \mathrm{id}_A, e_A, \mathrm{kem}_A, n_A\}$, $\sigma_A$ & Ed25519 over $H_1$ \\
+2 & $B\to A$ & $\{\text{name}_B, \mathrm{id}_B, e_B, c, \textsc{pq}, n_B\}$, $\sigma_B$ & Ed25519 over $H_2$ \\
+3 & $A\to B$ & sealed confirmation of $\mathrm{fp}_A$ & AEAD, $k_{A\to B}$, seq 0 \\
+4 & $B\to A$ & sealed confirmation of $\mathrm{fp}_B$ & AEAD, $k_{B\to A}$, seq 0 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+with
+\begin{align}
+H_1 &= \mathrm{SHA256}(\text{``secmesh-link-v1|hello|''} \,\|\, \mathrm{canon}(\text{flight }1)),\\
+H_2 &= \mathrm{SHA256}(\text{``secmesh-link-v1|transcript|''} \,\|\, H_1 \,\|\, \mathrm{canon}(\text{flight }2)),\\
+x   &= \mathrm{X25519}(a, e_B), \qquad k = \mathrm{Decaps}_{A}(c),\\
+\mathrm{IKM} &= x \,\|\, k, \qquad \mathrm{OKM} = \mathrm{HKDF\text{-}SHA256}(\mathrm{IKM},\, H_2,\, \text{``secmesh-link-v1 keys''},\, 64),\\
+k_{A\to B} &= \mathrm{OKM}[0\!:\!32], \qquad k_{B\to A} = \mathrm{OKM}[32\!:\!64].
+\end{align}
+
+If the runtime has no \mlkem{}, $k$ is empty, flight 2 carries
+$\textsc{pq}=\textsc{false}$, and the link is reported as classical. If $A$
+offered \mlkem{} and $B$'s authenticated flight 2 says otherwise, $A$ aborts with
+\code{PQ\_DOWNGRADE}: an attacker cannot strip the post-quantum half without
+being detected, and a legitimate older node is joined only by explicit
+\code{--allow-pq 0} on both sides.
+
+\subsection{Framing}
+
+A frame is $\mathrm{u32be}(\ell) \,\|\, \mathrm{AEAD}_{k}(\mathrm{pt}) \,\|\, \tau$
+with ChaCha20-Poly1305, a 96-bit nonce $\mathrm{0^{32}} \,\|\, \mathrm{seq}_{64}$
+and associated data \code{"secmesh-link-v1|seq"}. The receiver accepts only the
+exact next sequence number; a gap, a duplicate or a failed tag closes the link
+and destroys the socket. Frames are capped at 8\,MiB because the fabric's Bell
+test exchanges its sacrificed outcome lists as bulk payloads; the handshake
+preamble is capped at 64\,KiB.
+
+\subsection{Identity and pinning}
+
+Fingerprints are SHA-256 over the subject-public-key DER. A peer name maps to one
+fingerprint, recorded out of band with \code{--peer-key} or on first contact in
+\code{\$HOME/.secmesh/known\_links.json}. A changed key is refused, never
+re-pinned; trust-on-first-use is documented as the weak case it is.
+
+\subsection{What the channel does and does not give}
+
+\begin{sloppypar}
+\emph{Gives:} mutual authentication of pinned identities; key secrecy under the
+survivor of $\{\mathrm{X25519}, \mlkem{}\}$; per-link forward secrecy from
+ephemeral keys; integrity and strict ordering of every fabric message;
+per-direction keys from one transcript.
+\end{sloppypar}
+
+\emph{Does not give:} post-quantum \emph{identity} (Ed25519 is classical); a
+ratchet within a link (per-link ephemeral only, no post-compromise recovery);
+traffic-analysis resistance (sizes visible; no cover traffic); handshake
+anti-DoS (a responder spends a signature verification per connection); or
+protection of the key file at rest.
+
+\section{Entanglement fabric and the finite-key gate}
+
+Each pair runs an E91 exchange in which the quantum channel is emulated: joint
+outcomes are sampled from the singlet distribution after both settings are
+fixed, so the only thing that can break the correlations is an injected
+disturbance. Settings are $0$ (key basis) and $1,2$ (CHSH axes). The verdict is
+not $S>2$ but
+\begin{equation}
+\ell = n\big(H_{\min}(S_{\mathrm{LB}}) - h(Q)\big)
+      - \frac{\sqrt{2n\ln(1/\varepsilon_s)}}{\ln 2}
+      - \log_2(3/\varepsilon),
+\end{equation}
+where $S_{\mathrm{LB}}$ is a Hoeffding lower confidence bound union-budgeted over
+the four CHSH cells~\cite{hoeffding}, $H_{\min}$ is the device-independent bound
+of Pironio \emph{et al.}~\cite{pironio}, $Q$ the key-cell error rate, the middle
+term the finite-block (AEP) cost~\cite{tomamichel} and the last the universal-hash
+cost. A link yields \textsc{key} only if $\ell \ge 1$ and both sides derive the
+same key from the sifted bits.
+
+The QBER lane is load-bearing: an ``aligned'' eavesdropper who disturbs only the
+key cell never feeds the Bell test, so $S$ stays near $2\sqrt{2}$ while the sifted
+key leaks. Charging $h(Q)$ both detects her and prices her.
+
+\paragraph{Keys are not transport keys.} The fabric key is a hash of simulated
+sifted bits. The sealed link protects the message exchange that carries those
+bits; it does not turn the simulator into hardware. A production system must
+treat the E91 output as a protocol exercise until it is fed by real detectors.
+
+\section{Defense field}
+
+Nodes carry health $w\in[0,1]$ and anomaly stress $\sigma$. An attacker touching
+a node applies $e_f = 0.03(\tau+0.2)(1.5-\phi)$: stress rises, health falls.
+Crossing $w<0.30$ marks the node degraded and counts an intrusion. Defenders
+kill on contact with probability $0.35\phi$; the healing term restores
+$+0.03$ per step with probability $0.05\phi$; stress decays by $0.995$ per step.
+Those five constants are the entire tuning surface.
+
+The measured behaviour of that model --- 69 seeded trials, a 42-trial escalation
+matrix, zero intrusions through a $10\times$ threat and $8\times$ wave increase,
+availability $1.0000$, and graceful rather than cliff-like degradation past
+$\sim 14\times$ baseline --- is reported in \code{docs/secmesh-concept.md} and not
+re-derived here. The architectural point is that the response is local and
+proportional: defenders scale with observed load because they chase, not because
+a rule says so.
+
+\section{Control, autonomy and resource governance}
+
+The supervisor is a watchdog with opinions. It health-checks each peer every
+three seconds, restarts after two strikes, measures RSS from \code{/proc},
+quarantines thrashing peers instead of fighting them, and grows or shrinks the
+fabric with hysteresis when headroom allows. A crash-looping peer cannot consume
+the host indefinitely, and a phone cannot be drained silently. Every mutating
+control action can be gated behind an HMAC over a canonical query string;
+read-only status stays open so the console can render.
+
+The console is a view, not an authority: it displays what agents report and
+marks stale data as stale. A defense dashboard that invents attackers is a
+liability, and this one is built not to.
+
+\section{Evaluation}
+
+All numbers below are produced by gates in the repository on a single Linux host
+(Node 24.22.1). They are engineering checks, not a security evaluation.
+
+\begin{center}
+\begin{tabular}{@{}p{0.30\linewidth}p{0.62\linewidth}@{}}
+\toprule
+Gate & Result \\
+\midrule
+\code{qkd-selfcheck} & 6/6 links \textsc{key}; honest $\bar S = 2.82$--$2.85$,
+inside $[2.5,3.05]$; $\sum$ certified $\approx 5.2$--$6.1$ kbit at
+$\varepsilon=10^{-6}$ over repeat runs (the fabric is unseeded, so the draw
+moves); classical Eve $\bar S \approx 0.55$ \textsc{abort}; aligned Eve at
+$p=0.2$ is Bell-blind ($S \approx 2.84$) but carries QBER $\approx 20\%$ and
+certifies $0$ bits. \\
+\code{mesh-link --selftest} & 13/13: hybrid handshake, bilateral pin mismatch,
+replayed frame, tampered frame, no plaintext on the wire, classical lane reports
+\code{pq=false}, \code{requirePq} refusal, TOFU mismatch. \\
+\code{pq-posture} & 25/25: live lane matches runtime capability; fabric defaults
+to sealed; no HAWK in shipped code; claims and docs in sync. \\
+\code{eshkol-ad} & 24/24: every derivative printed by the five vendored
+\code{.esk} modules matches an independent closed form or finite difference; the
+module's min-entropy bound and the gate's agree to $1.1\times10^{-16}$. \\
+\code{selfcheck} & 22/23 probes green. The single red is a pre-existing
+invariant in \code{agent-pen} (it configures one peer where the supervisor's seed
+path requires two); reproduced identically on the unmodified tree. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The honest reading: the transport and the fabric's arithmetic are exercised
+end-to-end on one host with real loopback sockets and real FIPS 203 operations;
+nothing here is a claim about a multi-site deployment or about side channels.
+
+One number above changed for a reason worth recording. The finite-key gate
+charges the single-shot min-entropy $1-\log_2(1+\sqrt{2-S^2/4})$; an earlier
+revision charged the larger collective von Neumann bound in its place, which
+overstated honest 50\,000-round certificates by about a third ($\approx 3149$ vs
+$\approx 2025$ bits). Bringing the vendored \code{.esk} module into the test
+path surfaced the mismatch. The gate was corrected, the table regenerated, and
+the two implementations are now checked against each other on every run: a
+cross-check that can only agree is decoration.
+
+\section{Related work}
+
+\begin{sloppypar}
+Noise/SIGMA~\cite{noise} supplies the pattern this link layer follows ---
+authenticated key exchange, transcript-bound confirmation, AEAD transport --- and
+WireGuard~\cite{wireguard} the demonstration that a small, opinionated protocol
+beats a large configurable one. \mlkem{} is FIPS 203~\cite{fips203}. The
+differentiable numerics the companion refactor uses are described in the \Esh{}
+paper~\cite{eshkol}; that refactor, \PQSI{}~\cite{pqsi}, is also the source of the
+per-link weaknesses this revision closes. The single-family risk of lattice
+deployments, and the HAWK result that halved one candidate's effective key
+size~\cite{anthropic_hawk}, motivate reporting a lane instead of a label.
+\end{sloppypar}
+
+\section{Limitations}
+
+\begin{itemize}
+  \item \textbf{The link protocol is unreviewed.} It composes reviewed primitives
+        in a Noise-like shape with tests, not a proof. For real deployments, put
+        WireGuard or Noise underneath.
+  \item \textbf{Trust-on-first-use} pins whoever answers first. Out-of-band
+        pinning is available and should be the default in any adversarial setting.
+  \item \textbf{The status port still publishes per-link key material}
+        (\code{/e91}). Closing it requires changing the console and the server
+        together; it is a known gap, not a fixed one.
+  \item \textbf{The E91 fabric is a simulator}, and its keys are hashes of
+        simulated bits. No physical device-independence is claimed.
+  \item \textbf{The defense-field results} are seeded simulation over 69 trials,
+        with an adversary that applies load rather than learning. They establish
+        effect size, not fleet reliability.
+  \item \textbf{Post-quantum assurance is conditional.} With no practical attack
+        on deployed \mlkem{}, the honest statement is: hybrid today, one
+        assumption family, and a lane you can see.
+\end{itemize}
+
+\section{Reproducibility}
+
+\begin{verbatim}
+node selfcheck.mjs                                  # 23 probes
+node node-tests/qkd-selfcheck.mjs                   # fabric + finite-key gate
+node node-tests/eshkol-ad.mjs                       # .esk AD vs closed forms
+node node-tests/mesh-link.mjs --selftest            # 13/13 link properties
+node node-tests/pq-posture.mjs                      # posture + claims
+SECMESH_LINK_DIR=/tmp/links node-tests/qkd-selfcheck.mjs
+\end{verbatim}
+This paper is built with \code{tectonic secmesh-architecture.tex} (or
+\code{pdflatex} twice).
+
+\begin{thebibliography}{9}
+\bibitem{fips203} NIST. \emph{FIPS 203: Module-Lattice-Based Key-Encapsulation
+Mechanism Standard}. 2024.
+
+\bibitem{noise} T.~Perrin. \emph{The Noise Protocol Framework}. 2018.
+
+\bibitem{wireguard} J.~A. Donenfeld. WireGuard: next generation kernel network
+tunnel. \emph{NDSS} 2017.
+
+\bibitem{pironio} S.~Pironio \emph{et al.} Random numbers certified by Bell's
+theorem. \emph{Nature} 464, 1021--1024 (2010). arXiv:0911.3427.
+
+\bibitem{tomamichel} M.~Tomamichel, C.~Schaffner, A.~Smith, R.~Renner. Leftover
+hashing against quantum side information. \emph{IEEE Trans. Inf. Theory} 57(8),
+5524--5535 (2011). arXiv:1012.2466.
+
+\bibitem{hoeffding} W.~Hoeffding. Probability inequalities for sums of bounded
+random variables. \emph{J. Amer. Statist. Assoc.} 58(301), 13--30 (1963).
+
+\bibitem{ekert} A.~K. Ekert. Quantum cryptography based on Bell's theorem.
+\emph{Phys. Rev. Lett.} 67, 661 (1991).
+
+\bibitem{toner} B.~Toner, F.~Verstraete. Monogamy of Bell correlations and
+Tsirelson's bound. arXiv:quant-ph/0611001.
+
+\bibitem{eshkol} \texttt{tsotchke}. \emph{Eshkol: A High-Performance Programming
+Language for Scientific Computing and Artificial Intelligence}. Technical white
+paper; repository pinned at commit \texttt{eb22426}.
+\url{https://github.com/tsotchke/eshkol}
+
+\bibitem{pqsi} A.~S. Donahue. \emph{SecMesh-PQSI} v3.0.1, 2026. Apache-2.0.
+\url{https://github.com/0thernes/secmesh-pqsi}
+
+\bibitem{seccore} \texttt{BoogerCheeseOnRye}. \emph{seccore}: authenticated,
+encrypted device-to-device channel. \url{https://github.com/BoogerCheeseOnRye/seccore}
+
+\bibitem{anthropic_hawk} Anthropic. \emph{Discovering cryptographic weaknesses
+with Claude}. 28 July 2026.
+
+\bibitem{anthropic_lattice} Anthropic. \emph{Quasi-polynomial quantum algorithms
+for integral lattices and module lattices of small rank over power-of-two
+cyclotomic rings}. Forthcoming; title known via pre-publication hash, 30 November
+2026. Not peer reviewed as of this writing.
+\end{thebibliography}
+\end{document}

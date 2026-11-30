@@ -26,14 +26,17 @@ export const CELL_P   = [               // P(outcomeB == bitA | settings (a,b)) 
 ];
 export const S_CLEAN  = 2 * Math.SQRT2;
 
-export function pickBases(n){
+/* Optional `rng` (uniform [0,1)) makes a run reproducible: Table 2 in
+ * docs/secmesh-finite-key/ passes a seeded LCG. Without it, the OS CSPRNG is used
+ * — the fabric always runs unseeded, only the reproduction script seeds. */
+export function pickBases(n, rng){
   const out = new Array(n);
-  for (let i = 0; i < n; i++) out[i] = randomInt(BASES);
+  for (let i = 0; i < n; i++) out[i] = rng ? Math.min(BASES - 1, Math.floor(rng() * BASES)) : randomInt(BASES);
   return out;
 }
-export function pickBits(n){
+export function pickBits(n, rng){
   const out = new Array(n);
-  for (let i = 0; i < n; i++) out[i] = randomInt(2);
+  for (let i = 0; i < n; i++) out[i] = rng ? (rng() < 0.5 ? 1 : 0) : randomInt(2);
   return out;
 }
 
@@ -118,6 +121,10 @@ export function siftKeys(items, side){
  * is the asymptotic-equipartition penalty for finite blocks (Tomamichel–Renner),
  * and the final term pays for universal hashing (leftover-hash lemma).
  *
+ * H_min is the single-shot DI min-entropy bound above (Pironio 2010). Do not
+ * substitute the von Neumann bound here: it is larger in the middle of the CHSH
+ * range and would overstate the certificate by up to ≈0.24 bit/round.
+ *
  * $\epsilon$ = ε_s + ε_hash with the split below. This turns the fabric's decision
  * into a STOPPING RULE with a real probability instead of a bare inequality, and
  * it makes the aligned-"side-channel" Eve (the one that parks S near 2.83 while
@@ -129,9 +136,26 @@ export function binEntropy(p){
   return -(p * Math.log2(p) + (1 - p) * Math.log2(1 - p));
 }
 
-/* Device-independent min-entropy (bits/event) certified by Bell-CHSH S ∈ [2, 2√2]:
- * H ≥ 1 − h(p), p = (1 + √((S/2)² − 1)) / 2. At S=2√2 → 1 bit/event; at S=2 → 0. */
+/* Device-independent MIN-entropy (bits/event) certified by CHSH S ∈ [2, 2√2]:
+ *   H_min ≥ 1 − log₂(1 + √(2 − S²/4))            [Pironio et al., Nature 464 (2010)]
+ * 1 bit at S = 2√2, 0 at S = 2. This is the single-shot quantity a one-shot
+ * extraction formula must use.
+ *
+ * The tighter, but different, collective bound is the conditional von Neumann
+ * entropy H ≥ 1 − h((1 + √(S²/4 − 1))/2) [Acín–Pironio–Masanes]; it is larger
+ * for every 2 < S < 2√2 (gap up to ≈0.236 bit at S ≈ 2.699) and must NOT be
+ * charged in place of the min-entropy below — see vonNeumannFromChsh(). */
 export function minEntropyFromChsh(S){
+  if (S <= 2) return 0;
+  const inside = 2 - (S * S) / 4;
+  if (inside <= 0) return 1;
+  return Math.max(0, 1 - Math.log2(1 + Math.sqrt(inside)));
+}
+
+/* Collective conditional von Neumann entropy bound for the same statistic.
+ * Reported for comparison only; using it in the finite-key formula would
+ * overstate extractable bits. */
+export function vonNeumannFromChsh(S){
   if (S <= 2) return 0;
   if (S >= 2 * Math.SQRT2) return 1;
   const p = (1 + Math.sqrt((S / 2) ** 2 - 1)) / 2;

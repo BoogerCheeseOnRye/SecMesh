@@ -487,7 +487,7 @@ galactic:    { gravity: 0.8, darkEnergy: 0.3, curvature: 0.7, inflation: 0.1, al
         basis-correlated / USD-visible attacks the CHSH test alone is blind to.</li>
     </ul>
     <div class="tipbox"><b>What finite-key buys, measured (ε = 1e-6, one 50,000-round block).</b> An honest
-      link certifies <b>ℓ ≈ 3,100 bits</b>; the classical Eve (η = 0.4) certifies <b>0</b>; the aligned
+      link certifies <b>ℓ ≈ 2,025 bits</b>; the classical Eve (η = 0.4) certifies <b>0</b>; the aligned
       "side-channel" Eve (Bell-blind, QBER ≈ 20%) certifies <b>0</b>; and a noise-parked Eve tuned to sit just
       above the old accept line certifies <b>0</b>. Finite-size is the price of honesty: below ~20k rounds
       even an honest block can't certify a usable key at ε = 1e-6, which is exactly what the old bare
@@ -506,7 +506,7 @@ galactic:    { gravity: 0.8, darkEnergy: 0.3, curvature: 0.7, inflation: 0.1, al
         (initiator = lower-index peer, responder = higher-index). Every pair runs concurrently (<b>async</b>); a
         <b>conference key</b> is derived by hashing the honest link keys. Add a node and the mesh re-wires itself — nothing
         says "four" in the protocol.</li>
-      <li><b>Measurements</b>: honest links hold Bell-CHSH <b>S ≈ 2·√2 ≈ 2.83</b> and certify <b>ℓ ≈ 3,100 secret bits</b> at
+      <li><b>Measurements</b>: honest links hold Bell-CHSH <b>S ≈ 2·√2 ≈ 2.83</b> and certify <b>ℓ ≈ 2,025 secret bits</b> at
         ε = 1e-6 (50,000-round block); inject <code>--eve node-&lt;k&gt;</code> and the links touching that node collapse to
         <b>S ≈ 0.6</b> and <b>ℓ = 0 → ABORT</b> — eavesdropping is detected, key refused. The gate is
         <b>ℓ ≥ 1 ∧ key-agreement</b>, so it also catches attackers who hide behind a Bell value (see 4d·2). Gate:

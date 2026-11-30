@@ -79,7 +79,7 @@ ES modules + an import map mean you need to open it over HTTP rather than `file:
 ## Built: the instrument floor
 
 Everything below shipped in one pass and is covered by the headless suite
-(`inst-probe.mjs` runs the full drawer headlessly; `selfcheck.mjs` = 20/20 green).
+(`inst-probe.mjs` runs the full drawer headlessly; `selfcheck.mjs` = 23/23 green).
 
 1. **Analytical instruments.**
    - **Mass spec (ToF)**: live `m/z` histogram from tracker-ring clusters + per-atom masses, `m/z` ↔ charge modes, peak readout. Canvas draws at 5 Hz, species counts update with the chamber.

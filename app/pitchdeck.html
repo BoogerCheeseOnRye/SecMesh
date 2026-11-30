@@ -79,7 +79,7 @@
       <div class="cell"><div class="num">42/42</div><div class="lbl">trials · 0 intrusions across the elasticity matrix (10× threat, 8× wave, fleet cut to ⅓)</div></div>
       <div class="cell"><div class="num">1.0000</div><div class="lbl">availability everywhere — the frozen config never degrades</div></div>
       <div class="cell"><div class="num">1,019</div><div class="lbl">attackers blocked by the full mesh while peak stress drops ~33%</div></div>
-      <div class="cell"><div class="num">20/20</div><div class="lbl">self-check probes green — every claim re-verified headlessly</div></div>
+      <div class="cell"><div class="num">23/23</div><div class="lbl">self-check probes green — every claim re-verified headlessly</div></div>
     </div></div>
   </section>
 
@@ -111,7 +111,7 @@
           <li>Runs on <b>your</b> devices — Termux, LAN, nodepots. Nothing leaves your network.</li>
           <li>Behavioral &amp; statistical defense: repel is proven A/B against a raw baseline, real loopback probes.</li>
           <li>Unseen attacks still repelled: 3 novel shapes (jittered flood, 400/s overdrive, hidden-label clips) held without a signature.</li>
-          <li>Post-quantum by default: X25519MLKEM768 hybrid handshake negotiable on this build.</li>
+          <li>Hybrid key agreement: X25519 + ML-KEM-768 on every fabric link, plus X25519MLKEM768 negotiable on this TLS build. Links that cannot be hybrid say so — the assumption is stated, never assumed.</li>
           <li>Quantum-fabric trust: E91 entanglement conferences with Eve abort + a stealth-Eve leak probe.</li>
           <li>Agentic-autonomy audited: 52/52 pen-test invariants on the watchdog layer itself.</li>
           <li>Zero dependency, no build step, no subscription — works offline.</li>
@@ -180,10 +180,10 @@
         <tr><td>Model</td><td>Self-stabilizing health field, <b>load-proportional</b></td><td>Centrally tuned rules &amp; bot scoring</td></tr>
         <tr><td>Novel attacks</td><td>Repelled by statistics (proved A/B)</td><td>Matched to nearest rule/fingerprint</td></tr>
         <tr><td>Trust anchor</td><td>Your hardware + quantum fabric on your net</td><td>The provider's network &amp; key material</td></tr>
-        <tr><td>Crypto posture</td><td>x25519mlkem768 hybrid + E91 (<b>PQ capable</b>)</td><td>Managed edge TLS; origin up to you</td></tr>
+        <tr><td>Crypto posture</td><td>x25519 + ML-KEM-768 hybrid, sealed links, E91 (<b>lattice assumption stated</b>)</td><td>Managed edge TLS; origin up to you</td></tr>
         <tr><td>Autonomy</td><td>Watchdog tiers, signed control, <b>you pen-test it</b> (52/52)</td><td>Vendor-only; control surface opaque</td></tr>
         <tr><td>Cost / ops</td><td>Node.js ≥ 18; no build; no metering</td><td>Per-bandwidth, plan-managed</td></tr>
-        <tr><td>Verifiability</td><td>20/20 self-check probes in the repo</td><td>Independent SOC audits, external</td></tr>
+        <tr><td>Verifiability</td><td>23/23 self-check probes in the repo</td><td>Independent SOC audits, external</td></tr>
       </table>
     </div></div>
     <p class="pitch" style="margin-top:18px;font-size:11.5px;color:#9fb4d8">Cloudflare is excellent at what it is: managed, global, human-tuned. SecMesh is the inverse: local,
@@ -199,7 +199,7 @@
       <div class="col a">
         <h4>One command</h4>
         <ul>
-          <li><code>node selfcheck.mjs</code> → <b>20/20 green</b> (every probe headless, no browser needed)</li>
+          <li><code>node selfcheck.mjs</code> → <b>23/23 green</b> (every probe headless, no browser needed)</li>
           <li><code>node node-tests/sweep-novel.mjs</code> → 3 unseen shapes repelled vs baseline</li>
           <li><code>node node-tests/agent-pen.mjs</code> → 52/52 adversarial invariants</li>
           <li><code>node node-tests/tls-hybrid.mjs</code> → 8/8 PQ-TLS policies, hybrid negotiated</li>
@@ -226,8 +226,8 @@
     <div class="wrap"><div class="bar">
       <div class="cell"><div class="num">0</div><div class="lbl">static rules in the defense surface</div></div>
       <div class="cell"><div class="num">1.0000</div><div class="lbl">availability under 10× threat escalation</div></div>
-      <div class="cell"><div class="num">20/20</div><div class="lbl">self-check probes green in this session</div></div>
-      <div class="cell"><div class="num">hybrid</div><div class="lbl">x25519mlkem768 + E91 — PQ-capable today</div></div>
+      <div class="cell"><div class="num">23/23</div><div class="lbl">self-check probes green in this session</div></div>
+      <div class="cell"><div class="num">hybrid</div><div class="lbl">x25519 + ML-KEM-768 + E91 — hybrid, lattice assumption stated</div></div>
     </div></div>
     <p class="pitch">The future isn't a bigger proxy — it's a mesh that self-stabilizes on hardware you already own.</p>
   </section>

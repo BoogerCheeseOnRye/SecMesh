@@ -1,0 +1,277 @@
+% SPDX-License-Identifier: CC-BY-4.0
+% Eshkol as the differentiable numerics layer for SecMesh-PQSI.
+% Build:  tectonic eshkol-ad.tex      (or pdflatex twice)
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\Esh}{\textsc{Eshkol}}
+\newcommand{\PQSI}{\textsc{SecMesh-PQSI}}
+\title{\Esh{} as a Differentiable Numerics Layer for a\\
+Quantum-Secured Mesh\\[2pt]
+\large A reading of the cited language paper and its five AD modules}
+\author{Aarkanum Laboratories}
+\date{30 November 2026}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This note does two things. First, it records what the \emph{cited} \Esh{} paper
+actually claims, so that a citation of it in this repository points at a
+checkable source rather than at a logo: a R7RS Scheme compiled through LLVM,
+three AD modes integrated into the compiler rather than bolted on as a library,
+arbitrary-order differentiation by truncated Taylor towers at $O(n^2)$ rather
+than $O(2^n)$ nested duals, and arena/region memory management with no garbage
+collector. Second, it describes why a mesh-defense stack wants a differentiable numerics
+layer at all, and what the five \code{.esk} modules of the \PQSI{} refactor
+compute. The boundary is stated up front: this repository now vendors the five
+modules and the portable dual-number runtime that evaluates them, and runs them
+as a cross-check in \code{eshkol-ad.mjs}; it does \emph{not} vendor \Esh{}
+itself, and no performance number in this note was measured by us.
+\end{abstract}
+
+\section{Provenance and citation}
+
+The reference is the \Esh{} project by \texttt{tsotchke}, MIT licensed, pinned in
+the \PQSI{} stack map at commit \texttt{eb22426}~\cite{eshkol_repo}. Its technical
+white paper is \emph{Eshkol: A High-Performance Programming Language for
+Scientific Computing and Artificial Intelligence}~\cite{eshkol_wp}; the
+project's own recommended software citation is
+\emph{Eshkol: A Programming Language for Mathematical Computing}
+(\code{@software\{eshkol2026\}}), and the automatic-differentiation semantics
+summarised below follow the project's AD guide~\cite{eshkol_ad}. Version
+\texttt{v1.3.6} is the one the \PQSI{} refactor names.
+
+Two different claims live in that citation and should not be conflated:
+
+\begin{enumerate}
+  \item \textbf{What the language is.} R7RS Scheme with a gradual type system,
+        compiled to LLVM IR and native code, with a bytecode VM and a
+        WebAssembly target sharing the same front end; eight vector-calculus
+        operators are language primitives; memory is managed with arenas,
+        lexical regions and reference counting, with no tracing collector.
+  \item \textbf{What we use it for.} Five small S-expression programs that
+        differentiate the scalar quantities a mesh defense reasons about. They
+        are arithmetic, not a port of the defense engine.
+\end{enumerate}
+
+\section{The language model in brief}
+
+\paragraph{Compilation.} Source is read as S-expressions, lowered through the
+compiler's IR, and emitted as LLVM IR for native code generation, with a
+bytecode VM and a Wasm build from the same language definition. The project
+reports a large declared-surface count and a cross-engine parity corpus; those
+are project claims, useful as an engineering signal, not measurements we
+reproduced.
+
+\paragraph{Memory.} Allocation is arena-based: a region is allocated and
+reclaimed as a unit, so the cost of freeing a temporary tree is the cost of
+resetting one pointer. Regions nest with lexical scope, and objects that must
+outlive their region are reference counted into a long-lived arena. The
+motivation stated in the paper is determinism --- no collection pause in the
+middle of a numerical loop --- which matters when the same process is also
+serving a network watchdog.
+
+\paragraph{Numbers.} Exact integer and rational arithmetic coexist with
+floating point; differentiating a polynomial or rational function at an exact
+point can return an exact result rather than a rounded one. For a defense stack
+this is the difference between ``the certificate is zero'' and ``the certificate
+is $10^{-16}$ and we hope that means zero''.
+
+\section{Automatic differentiation as three compiler modes}
+
+The paper's AD section describes modes chosen by shape of the map, not by a
+user-supplied flag:
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Mode & Mechanism & Efficient when \\
+\midrule
+Symbolic & AST rewriting at compile time (12 rules) & function is syntactically known \\
+Forward & 16-byte dual numbers $\{v, \dot v\}$ & $f:\mathbb{R}\to\mathbb{R}^n$ \\
+Reverse & computational graph, backward sweep & $f:\mathbb{R}^n\to\mathbb{R}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+On top of the three modes sit eight operators exposed as language primitives
+--- \code{derivative}, \code{gradient}, \code{jacobian}, \code{hessian},
+\code{divergence}, \code{curl}, \code{laplacian},
+\code{directional-derivative} --- so a gradient field is written as ordinary
+Scheme and differentiated by the compiler, with no tracing DSL and no separate
+``differentiable'' dialect.
+
+\paragraph{Taylor towers.} The property that makes arbitrary-order derivatives
+practical is the representation. Nesting dual numbers to depth $k$ costs
+$2^k$ components; a truncated Taylor tower of order $k$ costs $k+1$ coefficients
+and composes in $O(n^2)$ arithmetic. The project's AD guide describes exactly
+this substitution, and notes the consequence that an $n$-th derivative is a
+recurrence rather than an exponential blow-up.
+
+\paragraph{Exactness as a gate, not a hope.} The project reports a manifest that
+declares, per operator and per engine, which differentiation carrier answers it
+and whether that answer is exact, with a script that re-derives each declaration
+from the emitted sources. That is the pattern this repository borrows for its own
+gates: a claim is only a claim if something re-checks it.
+
+\section{Why a mesh defense wants derivatives}
+
+A defense engine is a pile of scalar objectives that were tuned by hand:
+a Bell statistic, an error rate, a bandwidth ceiling, a coupling constant, a
+monogamy deficit. Hand-tuning answers ``which direction is better''; it does not
+answer ``how much certificate do I lose per unit of disturbance'', which is what
+a stopping rule needs. Differentiation turns each of those into a sensitivity.
+
+The \PQSI{} refactor encodes five such programs as \code{.esk} modules and runs
+them live in its test suite. Their roles, as the refactor names them:
+
+\begin{center}
+\begin{tabular}{@{}p{0.27\linewidth}p{0.62\linewidth}@{}}
+\toprule
+Module & Quantity differentiated \\
+\midrule
+\code{finite\_key\_ad} & certified finite-key bits
+$\ell = n\big(H_{\min}(S_{\mathrm{LB}}) - h(Q)\big) - \sqrt{2n\ln(1/\varepsilon_s)}/\ln 2 - \log_2(3/\varepsilon)$
+in $S$ and in the key-cell error rate $Q$: the exchange rate between Bell
+violation and extractable secret. \\
+\code{bandwidth\_opt} & the admission ceiling $K_N$ and hedge overhead: how much
+extra signalling buys how much headroom, and where the curve flattens. \\
+\code{qgt\_geodesic} & the quantum geometric tensor along a one-parameter
+two-qubit family; the geodesic distance is the derivative of fidelity, not a
+finite difference. \\
+\code{chern\_ising\_ad} & the Chern/concurrence identity on that family and the
+Ising expander's contagion barrier with respect to coupling and field. \\
+\code{monogamy\_commitment\_ad} & the CHSH monogamy deficit
+$8 - (S_{AB}^2 + S_{AE}^2)$ and the overlap term in the commitment no-go. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Two facts about how those modules run, straight from the refactor's own
+documentation: they are executed by a \emph{portable forward-mode dual-number
+runtime} written in JavaScript, with parse and evaluation depth caps, at reported
+agreement below $10^{-12}$ with
+closed-form derivatives; and they are \emph{not} executed by the native \Esh{}
+compiler in that project's CI. The distinction is the difference between ``we
+wrote Eshkol'' and ``we wrote Scheme-shaped programs that a bounded evaluator can
+differentiate''. The refactor says so explicitly, and so does this note.
+
+\section{What this repository does, and does not, take from it}
+
+\emph{Taken:} the five modules and the portable evaluator, vendored verbatim
+under their Apache-2.0 notices (\code{node-tests/eshkol/}), plus the architecture
+idea that the numerics layer should be a small, auditable set of differentiation
+programs with exactness declarations.
+
+The vendoring has a purpose beyond decoration: \code{node-tests/eshkol-ad.mjs}
+re-derives every printed derivative from independently written JavaScript and
+requires agreement. That cross-check immediately earned its keep. When the
+modules' min-entropy bound $1-\log_2(1+\sqrt{2-S^2/4})$ was compared with this
+repository's gate, the two disagreed in the middle of the CHSH range: the gate
+was charging the collective von Neumann bound $1-h((1+\sqrt{S^2/4-1})/2)$, which
+is larger, in a formula that requires the single-shot quantity. The gate was
+corrected (honest 50\,000-round certificates fell from $\approx 3149$ to
+$\approx 2025$ bits), the finite-key table was regenerated with a genuinely
+seeded RNG, and the two implementations now agree to $1.1\times10^{-16}$. A
+second implementation that can only agree is decoration; this one disagreed.
+
+\emph{Not taken:} the \Esh{} toolchain. SecMesh is a no-build bundle that runs on
+Node $\ge 18$; adding a C++/LLVM language runtime would break the one property
+that makes the bundle portable. The finite-key gate in
+\code{node-tests/entangle-qkd.mjs} remains the decision authority for every
+per-link number in \code{docs/secmesh-finite-key/}; the \code{.esk} modules are
+a cross-check that must agree, not a second source of truth.
+
+If a future revision wants the exactness declaration machinery locally, the
+honest shape is: keep the JavaScript gate as the authority, and treat any
+\code{.esk} mirror as a cross-check that must agree to a stated tolerance before
+it may influence a verdict. A second implementation that can only agree is
+decoration; a second implementation that can disagree is a test.
+
+\section{Reproducing the cited material}
+
+\begin{verbatim}
+git clone https://github.com/tsotchke/eshkol
+cd eshkol && git checkout eb22426
+# white paper: docs/vision/TECHNICAL_WHITE_PAPER.md
+# AD guide:   docs/guide/AUTOMATIC_DIFFERENTIATION.md
+\end{verbatim}
+\begin{sloppypar}
+The \PQSI{} modules live under \code{eshkol/} in
+\url{https://github.com/0thernes/secmesh-pqsi}, next to the Node runtime that
+executes them. Locally:
+\begin{verbatim}
+node node-tests/eshkol-ad.mjs     # 24 checks: modules vs closed forms vs gate
+\end{verbatim}
+This document is built with \code{tectonic eshkol-ad.tex}, or with
+\code{pdflatex} run twice.
+\end{sloppypar}
+
+\section{Limitations}
+
+\begin{itemize}
+  \item Every \Esh{} \emph{language} property above is the project's claim. We did
+        not benchmark the compiler. The repository contains no native \Esh{}
+        toolchain: the \code{.esk} modules run under the vendored JavaScript
+        evaluator, which implements a forward-mode subset (arithmetic,
+        \code{sqrt}, \code{log}, \code{exp}, \code{sin}, \code{cos},
+        \code{abs}, \code{derivative}), not the full language.
+  \item The five-module table describes \emph{roles named by the \PQSI{}
+        refactor}, not modules audited here. Their tolerances are that project's
+        measurements.
+  \item Differentiating a bound does not prove the bound. A sensitivity on
+        $\ell(S,Q)$ says how the certificate moves; it does not replace the
+        confidence bound that makes $\ell$ meaningful in the first place.
+  \item The finite-key expression is only as good as its inputs: $S_{\mathrm{LB}}$
+        is a lower confidence bound on a measured block, and in this bundle the
+        block comes from a software E91 simulator, not from photonic hardware.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{eshkol_repo} \texttt{tsotchke}. \emph{Eshkol: A Native LLVM Language
+with Forward/Reverse Automatic Differentiation}. GitHub repository, MIT licence,
+pinned commit \texttt{eb22426}. \url{https://github.com/tsotchke/eshkol}
+
+\bibitem{eshkol_wp} \texttt{tsotchke}. \emph{Eshkol: A High-Performance
+Programming Language for Scientific Computing and Artificial Intelligence}.
+Technical white paper, \code{docs/vision/TECHNICAL\_WHITE\_PAPER.md}.
+
+\bibitem{eshkol_ad} \texttt{tsotchke}. \emph{Automatic Differentiation in
+Eshkol: A User Guide to Taylor-Tower Automatic Differentiation}.
+\code{docs/guide/AUTOMATIC\_DIFFERENTIATION.md}.
+
+\bibitem{eshkol_cite} \texttt{tsotchke}. \emph{Eshkol: A Programming Language for
+Mathematical Computing}. Software citation \code{@software\{eshkol2026\}}.
+
+\bibitem{pqsi} A.~S. Donahue. \emph{SecMesh-PQSI: Post-Quantum and
+Post-Super-Intelligence Mesh Cryptography}, v3.0.1, 2026. Apache-2.0 code,
+CC-BY-4.0 manuscripts. \url{https://github.com/0thernes/secmesh-pqsi}
+
+\bibitem{legacy} \texttt{BoogerCheeseOnRye}. \emph{SecMesh@aff7dc6}, the legacy
+prototype the \PQSI{} refactor takes as its baseline.
+
+\bibitem{pironio} S.~Pironio \emph{et al.} Random numbers certified by Bell's
+theorem. \emph{Nature} 464, 1021--1024 (2010). arXiv:0911.3427.
+
+\bibitem{tomamichel} M.~Tomamichel, C.~Schaffner, A.~Smith, R.~Renner. Leftover
+hashing against quantum side information. \emph{IEEE Trans. Inf. Theory} 57(8),
+5524--5535 (2011). arXiv:1012.2466.
+
+\bibitem{hoeffding} W.~Hoeffding. Probability inequalities for sums of bounded
+random variables. \emph{J. Amer. Statist. Assoc.} 58(301), 13--30 (1963).
+
+\bibitem{ekert} A.~K. Ekert. Quantum cryptography based on Bell's theorem.
+\emph{Phys. Rev. Lett.} 67, 661 (1991).
+
+\bibitem{toner} B.~Toner, F.~Verstraete. Monogamy of Bell correlations and
+Tsirelson's bound. arXiv:quant-ph/0611001.
+
+\bibitem{anthropic_hawk} Anthropic. \emph{Discovering cryptographic weaknesses
+with Claude}. 28 July 2026. \url{https://www.anthropic.com/research/discovering-cryptographic-weaknesses}
+\end{thebibliography}
+\end{document}

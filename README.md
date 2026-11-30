@@ -30,6 +30,11 @@ aarkanum-test/
 │   ├── mesh-guardian.mjs → defense agent (the system): rate-limits & repels flood vectors, HTTP /status for the console
 │   ├── mesh-tester.mjs   → offense suite for your own devices (syn-slew/snaplag/udp-amp/pscan), A/B verdict
 │   ├── mesh-control.mjs  → raw baseline: same listening surface, no defense ("system NOT running")
+│   ├── mesh-link.mjs    → sealed fabric link: Ed25519 identity + X25519⊕ML-KEM-768, AEAD frames, pinning
+│   ├── pq-posture.mjs   → crypto-posture gate: lane reported honestly, no HAWK, claims tied to code
+│   ├── eshkol/          → 5 vendored Eshkol v1.3.6 AD modules (.esk) + NOTICE (Apache-2.0, PQSI)
+│   ├── eshkol-ad-runtime.mjs → portable forward-mode dual-number evaluator for those modules
+│   ├── eshkol-ad.mjs    → AD cross-check: .esk derivatives vs closed forms vs the gate's entropy bound
 │   ├── mesh-selfcheck.mjs→ one-device A/B: system ON vs OFF, real loopback probes
 │   ├── node_modules/    → three r160 for Node resolution
 │   └── *.mjs            → the probes below
@@ -355,7 +360,7 @@ served locally next to `serve.js` — see "Entanglement fabric across devices" a
 ```bash
 node selfcheck.mjs
 ```
-Expected: `PASS` on all 20 suites, ending with `SELFCHECK-OK: 20/20 green`.
+Expected: `PASS` on all 23 suites, ending with `SELFCHECK-OK: 23/23 green`.
 
 > The entanglement gate (`qkd-selfcheck.mjs`) runs on its own sandbox port base
 > (2600x) so it never collides with a live fabric — it is safe to run while the
@@ -378,6 +383,9 @@ node qkd-selfcheck.mjs  # 4-node entanglement fabric (E91): pairwise Bell-CHSH +
 node cluster-coverage-test.mjs # LIVE cluster sweep (read-only): supervisor + every peer /e91 — ghost/orphan + identity invariant (needs the supervisor up)
 node agent-pen.mjs      # agentic autonomy pen bench: rogue impostor + control-API abuse + /e91 fuzz + forged-telemetry rejection
 node tls-hybrid.mjs     # PQ-hybrid TLS gate: AEAD+PFS-only floor, TLSv1.2 downgrade rejection, X25519MLKEM768 negotiable
+node mesh-link.mjs --selftest  # sealed link: hybrid handshake, pins, replay/tamper rejected, no plaintext
+node pq-posture.mjs     # crypto posture: hybrid lane live on this runtime, no HAWK, claims/docs in sync
+node eshkol-ad.mjs      # Eshkol AD cross-check: 5 vendored .esk modules vs closed forms + gate entropy
 node sweep-novel.mjs    # novel-vector sweep: 3 unseen attack shapes (jittered flood / overdrive / telegr) — behavior repels more than baseline
 ```
 `ui-harness.mjs` fakes DOM/canvas/WebGL, so the lab boots and runs its full
@@ -406,7 +414,52 @@ wiring (handlers, MRI maps, beam physics, feeder, deploy pipeline) with zero GUI
 | `qkd-selfcheck.mjs` | 4-node entanglement fabric (E91): pairwise Bell-CHSH + conference key + Eve abort + stealth-Eve leak probe |
 | `agent-pen.mjs` | agentic autonomy pen bench: rogue-port impostor + control-API abuse + /e91 fuzz + forged-telemetry rejection vs peer-supervisor (52/52 invariants held) |
 | `tls-hybrid.mjs` | PQ-hybrid TLS gate: AEAD+PFS-only floor, TLSv1.2 downgrade rejection, X25519MLKEM768 hybrid loopback negotiable |
+| `mesh-link.mjs` | **sealed fabric link**: ephemeral X25519 ⊕ ML-KEM-768 key agreement, Ed25519 identity signed over the transcript, HKDF per-direction keys, ChaCha20-Poly1305 frames with a strict counter. 13/13: wrong pin (both sides), replayed frame, tampered frame, plaintext-on-wire, classical lane reports `pq=false`, `requirePq` refuses it, TOFU refuses a changed key |
+| `pq-posture.mjs` | **crypto-posture gate**: a real handshake must report the lane the runtime actually supports, `entangle-peer` must default to sealed links and publish `mode`, shipped code must contain no HAWK, and user-facing docs must not drift back to an unqualified "PQ capable" |
+| `eshkol-ad.mjs` | **AD cross-check**: the five vendored Eshkol `.esk` modules are evaluated and every printed derivative must match an independently written closed form (or a finite difference of the same function) within a stated tolerance — and the `.esk` min-entropy bound must equal the finite-key gate's, because a second implementation is only worth running if it can disagree |
 | `sweep-novel.mjs` | novel-vector sweep: 3 unseen attack shapes (jittered flood / overdrive / telegr) — behavior repels more than baseline |
+
+## Crypto posture (2026-11-30)
+
+The fabric used to speak cleartext newline JSON on an open port. Every link is now
+a sealed channel (`node-tests/mesh-link.mjs`): Ed25519 identity pinned by
+fingerprint, ephemeral **X25519 ⊕ ML-KEM-768** key agreement, HKDF with the
+handshake transcript as salt, separate per-direction keys, and ChaCha20-Poly1305
+frames whose sequence number is in the AAD — replay, reorder and tamper close the
+link. `/e91` reports each link as `hybrid-pq`, `mixed`, `classical-only` or
+`cleartext`; `--require-pq 1` refuses anything that is not hybrid, and an initiator
+refuses a responder that drops the ML-KEM half.
+
+Why the lane is published rather than assumed: ML-KEM/ML-DSA rest on module-LWE
+over power-of-two cyclotomic rings, which is exactly the scope of Anthropic's
+forthcoming lattice paper (title known pre-publication, 2026-11-30). That result is
+theoretical and there is **no practical attack** on deployed algorithms — it is not
+a break, and this bundle does not claim one. What it does mean is that a
+"post-quantum" label owes you the assumption, an alternative that survives the
+assumption failing, and no silent downgrade. HAWK — whose effective key size
+Anthropic halved in July 2026 — appears nowhere in shipped code and the posture
+gate enforces that.
+
+Full assumption stack, what did *not* change, and the known gaps (TOFU first
+contact, the still-published per-link key on `/e91`, classical Ed25519 identity):
+[`docs/secmesh-pq-posture.md`](docs/secmesh-pq-posture.md).
+
+```bash
+node node-tests/mesh-link.mjs --selftest   # 13/13
+node node-tests/pq-posture.mjs             # posture gate
+```
+
+## Papers
+
+| Paper | Source | PDF |
+| --- | --- | --- |
+| *Finite-Key Security for a Discrete-Variable E91 Entanglement Fabric* — replaces the asymptotic CHSH threshold with a certified stopping rule | [`docs/secmesh-finite-key/finite-key-e91.tex`](docs/secmesh-finite-key/finite-key-e91.tex) (reproduce the table with `node docs/secmesh-finite-key/table.mjs`) | build locally |
+| *Eshkol as a Differentiable Numerics Layer for a Quantum-Secured Mesh* — what the cited language paper claims, and what the five AD modules differentiate | [`docs/eshkol/eshkol-ad.tex`](docs/eshkol/eshkol-ad.tex) | [`eshkol-ad.pdf`](docs/eshkol/eshkol-ad.pdf) |
+| *SecMesh: A Self-Stabilizing Defense Field over Sealed Hybrid Links and a Finite-Key Entanglement Fabric* — the architecture as implemented, with the link protocol, threat model, evaluation and limits | [`docs/secmesh-architecture/secmesh-architecture.tex`](docs/secmesh-architecture/secmesh-architecture.tex) | [`secmesh-architecture.pdf`](docs/secmesh-architecture/secmesh-architecture.pdf) |
+
+Build either paper with `tectonic <file>.tex` (or `pdflatex` twice). The
+cryptographic posture narrative lives in
+[`docs/secmesh-pq-posture.md`](docs/secmesh-pq-posture.md).
 
 ## Real device security test suite
 

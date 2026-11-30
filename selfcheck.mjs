@@ -27,6 +27,9 @@ const PROBES = [
   ['qkd-selfcheck.mjs', '4-node entanglement fabric (E91): pairwise Bell-CHSH + conference key + Eve abort + stealth-Eve leak probe', []],
   ['agent-pen.mjs', 'agentic autonomy pen bench: rogue-port impostor + control-API abuse + /e91 fuzz + forged-telemetry rejection vs peer-supervisor', []],
   ['tls-hybrid.mjs', 'PQ-hybrid TLS gate: AEAD+PFS-only floor, TLSv1.2 downgrade rejection, X25519MLKEM768 hybrid loopback negotiable', []],
+  ['mesh-link.mjs', 'sealed fabric link: hybrid X25519+ML-KEM-768, pinned identity, AEAD frames (replay/tamper/MITM rejected)', ['--selftest']],
+  ['pq-posture.mjs', 'crypto-posture gate: lane reported honestly, no HAWK in shipped code, claims tied to docs', []],
+  ['eshkol-ad.mjs', 'Eshkol AD cross-check: 5 vendored .esk modules vs closed forms, and .esk entropy == gate entropy', []],
   ['sweep-novel.mjs', 'novel-vector sweep: 3 unseen attack shapes (jittered flood / overdrive / telegr) — behavior repels more than baseline', ['--scale', '0.3']],
 ];
 

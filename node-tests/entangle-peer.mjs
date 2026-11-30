@@ -16,6 +16,10 @@
 import { createServer, connect as tcpConnect } from 'node:net';
 import { createServer as httpServe } from 'node:http';
 import { runLink } from './entangle-qkd.mjs';
+import {
+  loadIdentity, pinPeer, shortFp,
+  handshakeInitiator, handshakeResponder, capabilities,
+} from './mesh-link.mjs';
 
 const ARGS = process.argv.slice(2);
 function arg(name, def){
@@ -26,6 +30,49 @@ const P_ENT = +arg('entangle', 7200);
 const P_CTL = +arg('control', P_ENT + 1000);
 const P_STA = +arg('status', P_CTL + 1);
 const NAME  = arg('name', 'node');
+// ── sealed link layer (default ON) ──────────────────────────────────────────
+// Every fabric link is an authenticated, encrypted channel: Ed25519 identity,
+// X25519 ⊕ ML-KEM-768 hybrid when the runtime has FIPS 203, AEAD frames with a
+// strict counter. `--sealed 0` restores the legacy cleartext newline-JSON wire
+// ONLY for compatibility debugging; the console reports which mode is live.
+const SEALED = arg('sealed', '1') !== '0';
+const REQUIRE_PQ = arg('require-pq', '0') === '1';
+const ALLOW_PQ = arg('allow-pq', '1') !== '0';
+const LINK_DIR = arg('link-dir', process.env.SECMESH_LINK_DIR || '');
+// --peer-key name=fp;name=fp  → out-of-band pins (skip TOFU for those names)
+const EXPLICIT_PINS = (() => {
+  const out = {};
+  for (const pair of arg('peer-key', '').split(';')){
+    const i = pair.indexOf('=');
+    if (i > 0) out[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
+  }
+  return out;
+})();
+
+const identity = SEALED ? loadIdentity({ dir: LINK_DIR || undefined, name: NAME }) : null;
+const caps = capabilities();
+
+/* Pin the peer we just authenticated: explicit --peer-key wins, otherwise TOFU
+ * records the first fingerprint and refuses any later change. */
+function enforcePin(peerName, peerFp){
+  if (!peerName || !peerFp) return;
+  const explicit = EXPLICIT_PINS[peerName];
+  if (explicit){
+    if (explicit !== peerFp) throw new Error(`PIN_MISMATCH ${peerName}: ${shortFp(peerFp)} != ${shortFp(explicit)}`);
+    return;
+  }
+  pinPeer({ dir: LINK_DIR || undefined, name: peerName, fp: peerFp });
+}
+async function sealResponder(sock){
+  const link = await handshakeResponder(sock, { identity, name: NAME, allowPq: ALLOW_PQ, requirePq: REQUIRE_PQ });
+  await enforcePin(link.meta.peerName, link.meta.peerFp);
+  return link;
+}
+async function sealInitiator(sock){
+  const link = await handshakeInitiator(sock, { identity, name: NAME, allowPq: ALLOW_PQ, requirePq: REQUIRE_PQ });
+  await enforcePin(link.meta.peerName, link.meta.peerFp);
+  return link;
+}
 
 const links = new Map();          // id -> last E91 session (telemetry only)
 const peers = new Map();          // id -> 'host:port' we dialed for this link
@@ -52,13 +99,22 @@ function makeRecv(sock){
 
 // ── responder side: another peer dials us and we are 'B' ──────────────────
 const entangleSrv = createServer(sock => {
-  try{
+  const peerAddr = sock.remoteAddress + ':' + sock.remotePort;
+  if (!SEALED){
     const send = makeSend(sock), recv = makeRecv(sock);
     runLink('B', { n: 4000 }, send, recv).then(r => {
-      links.set(r.id, { ...r, peer: sock.remoteAddress + ':' + sock.remotePort, at: Date.now() });
+      links.set(r.id, { ...r, peer: peerAddr, at: Date.now(), sealed: false, pq: false });
       sock.end();
     }).catch(() => sock.destroy());
-  }catch(e){ sock.destroy(); }
+    return;
+  }
+  sealResponder(sock).then(link => {
+    runLink('B', { n: 4000 }, m => link.send(m), () => link.recv()).then(r => {
+      links.set(r.id, { ...r, peer: peerAddr, at: Date.now(),
+        sealed: true, pq: link.meta.pq, kex: link.meta.kex, peerFp: link.meta.peerFp });
+      link.close('done');
+    }).catch(() => link.close('runLink failed'));
+  }).catch(() => sock.destroy());
 });
 entangleSrv.listen(P_ENT, '0.0.0.0', () => console.log(`entangle-peer ${NAME} entangle :${P_ENT}`));
 
@@ -80,15 +136,19 @@ const ctlSrv = createServer(sock => {
       const [h, pt] = m.peer.split(':');
       const c = tcpConnect({ host: h, port: +pt });
       await new Promise((res, rej) => { c.once('connect', res); c.once('error', rej); });
-      const send = makeSend(c), recv = makeRecv(c);
-      let r;
+      let link = null, r;
       try{
-        r = await runLink('A', { id: m.id, n: m.n || 4000, eve: m.eve || 0 }, send, recv);
+        const send = SEALED ? null : makeSend(c), recv = SEALED ? null : makeRecv(c);
+        if (SEALED) link = await sealInitiator(c);
+        r = await (SEALED ? runLink('A', { id: m.id, n: m.n || 4000, eve: m.eve || 0 }, x => link.send(x), () => link.recv())
+                          : runLink('A', { id: m.id, n: m.n || 4000, eve: m.eve || 0 }, send, recv));
       }catch(e){ r = { id: m.id, error: String(e) }; }
-      links.set(m.id, { ...r, peer: m.peer, at: Date.now() });
+      links.set(m.id, { ...r, peer: m.peer, at: Date.now(), sealed: !!link,
+        pq: link ? link.meta.pq : false, kex: link ? link.meta.kex : 'cleartext',
+        peerFp: link ? link.meta.peerFp : null });
       peers.set(m.id, m.peer);
-      c.destroy();
-      sock.write(jsonFrame([JSON.stringify({ op: 'link', id: m.id, chsh: r.chsh, verdict: r.verdict, keyBits: r.keyBits, key: r.key, certBits: r.certBits, qber: r.qber, agreed: r.agreed, error: r.error }) ]));
+      if (link) link.close('done'); else c.destroy();
+      sock.write(jsonFrame([JSON.stringify({ op: 'link', id: m.id, chsh: r.chsh, verdict: r.verdict, keyBits: r.keyBits, key: r.key, certBits: r.certBits, qber: r.qber, agreed: r.agreed, error: r.error, sealed: !!link, pq: link ? link.meta.pq : false, kex: link ? link.meta.kex : 'cleartext' }) ]));
       return;
     }
   });
@@ -106,16 +166,20 @@ async function bench(n, eve){
     const [h, pt] = target.split(':');
     const c = tcpConnect({ host: h, port: +pt });
     await new Promise((res, rej) => { c.once('connect', res); c.once('error', rej); });
-    const send = makeSend(c), recv = makeRecv(c);
     const prev = links.get(id);
     const peve = eve !== undefined ? eve : (prev && prev.eve ? prev.eve : 0);
-    let r;
+    let link = null, r;
     try{
-      r = await runLink('A', { id, n, eve: peve }, send, recv);
+      if (SEALED) link = await sealInitiator(c);
+      const send = SEALED ? null : makeSend(c), recv = SEALED ? null : makeRecv(c);
+      r = await (SEALED ? runLink('A', { id, n, eve: peve }, x => link.send(x), () => link.recv())
+                        : runLink('A', { id, n, eve: peve }, send, recv));
     }catch(e){ r = { id, error: String(e) }; }
-    links.set(id, { ...r, peer: target, at: Date.now() });
-    c.destroy();
-    out.push({ id, role: 'A', n, eve: peve, chsh: r.chsh, verdict: r.verdict, keyBits: r.keyBits, key: r.key, certBits: r.certBits, qber: r.qber, agreed: r.agreed, error: r.error });
+    links.set(id, { ...r, peer: target, at: Date.now(), sealed: !!link,
+      pq: link ? link.meta.pq : false, kex: link ? link.meta.kex : 'cleartext',
+      peerFp: link ? link.meta.peerFp : null });
+    if (link) link.close('done'); else c.destroy();
+    out.push({ id, role: 'A', n, eve: peve, chsh: r.chsh, verdict: r.verdict, keyBits: r.keyBits, key: r.key, certBits: r.certBits, qber: r.qber, agreed: r.agreed, error: r.error, sealed: !!link, pq: link ? link.meta.pq : false, kex: link ? link.meta.kex : 'cleartext' });
   }
   return out;
 }
@@ -132,14 +196,25 @@ httpServe((req, res) => {
     return;
   }
   if (req.url === '/e91' || req.url === '/'){
+    const live = [...links.values()];
     res.end(JSON.stringify({
       up: true, name: 'entangle-peer', node: NAME, fabric: 'e91',
       entangle: P_ENT, control: P_CTL,
       uptimeMs: Date.now() - upSince,
-      links: [...links.values()].map(l => ({
+      link: {
+        sealed: SEALED,
+        requirePq: REQUIRE_PQ,
+        identityFp: identity ? shortFp(identity.fp) : null,
+        runtimeMlKem: caps.mlkem,
+        pqLinks: live.filter(l => l.pq).length,
+        links: live.length,
+        mode: live.length ? (live.every(l => l.pq) ? 'hybrid-pq' : live.some(l => l.pq) ? 'mixed' : (SEALED ? 'classical-only' : 'cleartext')) : (SEALED ? 'idle' : 'cleartext'),
+      },
+      links: live.map(l => ({
         link: l.id, role: l.role, peer: l.peer, n: l.n, eve: l.eve || 0,
         chsh: l.chsh, verdict: l.verdict, keyBits: l.keyBits, key: l.key,
         certBits: l.certBits, qber: l.qber, agreed: l.agreed, error: l.error,
+        sealed: l.sealed !== false, pq: !!l.pq, kex: l.kex || 'cleartext', peerFp: l.peerFp ? shortFp(l.peerFp) : null,
       })),
     }));
   } else { res.statusCode = 404; res.end('{}'); }

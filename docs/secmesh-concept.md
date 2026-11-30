@@ -242,15 +242,15 @@ stopping rule that certifies a number of secret bits at a stated failure probabi
   confidence bound on CHSH (union-budget ε over the four cells); `H_min` is the Pironio
   device-independent bound (a CHSH value `S` certifies ≥ `1 − h(p)` bits/event, `p=(1+√((S/2)²−1))/2`);
   the √n term is the finite-block (AEP) cost and the last term the universal-hash (leftover-hash)
-  cost. ε splits as ε_s + ε_hash. Measured at 50,000 rounds / ε=1e-6: honest ℓ ≈ 3,100 bits.
+  cost. ε splits as ε_s + ε_hash. Measured at 50,000 rounds / ε=1e-6: honest ℓ ≈ 2,025 bits.
 - **Side-channel-aware ε lanes (QBER)** — the aligned "side-channel" Eve disturbs exactly the
   (0,0) key cell, which never feeds CHSH, so she parks S ≈ 2.83 and is Bell-blind. The QBER lane
   charges `h(QBER)` to the budget, so she is both detected and priced: QBER ≈ 20% ⇒ ℓ = 0 ⇒ ABORT.
 - **Numerical oracle** — the measured CHSH-cell ±1 lists are resampled (non-IID-tolerant) and the
   analytic bound re-run per draw; the (1−ε_n) pessimistic percentile is reported next to ℓ.
   **Honest caveat**: resampling inherits any attacker bias already present in the block, so the
-  oracle is *optimistic* vs. the analytic bound (honest n=50k: 4,446 vs 3,149) and by itself does
-  **not** reject the aligned Eve (it still returns ~148 bits). It is a cross-check, not the
+  oracle is *optimistic* vs. the analytic bound (honest n=50k: 2,901 vs 2,025) and by itself does
+  **not** reject the aligned Eve (it still returns ~235 bits). It is a cross-check, not the
   decision authority — the analytic lane is what closes her.
 - **Basis-correlation lane** — the used-basis QBER probe is the entropy watch that catches
   basis-correlated / USD-visible attacks the CHSH test alone is blind to.

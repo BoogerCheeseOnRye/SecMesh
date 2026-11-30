@@ -144,6 +144,8 @@ python3 -m http.server 8082</pre>
     <tr><td class="n">node-tests/qkd-selfcheck.mjs</td><td>Gate probe — <code>--self --nodes 4</code> run asserts honest links hold S ≈ 2·√2 (KEY) and the links touching <code>--eve node-2</code> collapse to S &lt; 2 (ABORT); conference key derives from honest keys only. Green in <code>selfcheck.mjs</code>.</td></tr>
     <tr><td class="n">node-tests/agent-pen.mjs</td><td>Agentic autonomy pen bench — rogue-port impostor, control-API abuse, <code>/e91</code> quantum-fuzz, forged-telemetry rejection vs a sandboxed tier-1 supervisor; 52/52 invariants held (incl. honeytoken decoy + signed-control phases E/F).</td></tr>
     <tr><td class="n">node-tests/tls-hybrid.mjs</td><td>PQ-hybrid TLS gate — AEAD+PFS-only floor, TLSv1.2 downgrade rejection, X25519MLKEM768 hybrid loopback negotiable. Green in <code>selfcheck.mjs</code>.</td></tr>
+    <tr><td class="n">node-tests/mesh-link.mjs</td><td>Sealed fabric link — Ed25519 identity pinned by fingerprint, ephemeral X25519 ⊕ ML-KEM-768, HKDF per-direction keys, ChaCha20-Poly1305 frames with a strict counter. Replay, tamper and wrong-pin links are rejected; a classical-only lane reports <code>pq=false</code> and <code>--require-pq</code> refuses it.</td></tr>
+    <tr><td class="n">node-tests/pq-posture.mjs</td><td>Crypto-posture gate — the live handshake must report the lane the runtime supports, the peer must default to sealed links and publish <code>mode</code>, shipped code must contain no HAWK, and docs must not drift back to an unqualified "PQ capable".</td></tr>
     <tr><td class="n">node-tests/sweep-novel.mjs</td><td>Novel-vector sweep — 3 unseen attack shapes (jittered flood / overdrive / telegr) repelled by behavior, not signature; system-ON repels strictly more than baseline. Green in <code>selfcheck.mjs</code>.</td></tr>
     <tr><td class="n">node-tests/peer-supervisor.mjs</td><td>Tier-1 watchdog — owns entangle-peer processes (NUL-safe argv adoption), health-checks <code>/e91</code> every ~3 s, auto-restarts dead peers (2-strike, 6 s grace), adaptive seed (×0.6/×0.4 on memory/load pressure), autonomous scale (grow +1 after 3 good ticks, retire after 12 pressured), RSS-leak reboot + restart-thrash quarantine (10 min), rotating logs. Control via <code>GET /?action=…</code>.</td></tr>
     <tr><td class="n">node-tests/parent-watchdog.mjs</td><td>Tier-2 watchdog (<code>--web 8081,8080</code>) — re-spawns a dead supervisor or serve.js, reboots a leaking tier-1 (&gt; <code>--sup-rss-hard</code> MB), calls recover on a fabric dead &gt; 60 s (throttled 5 min, defers while quarantined).</td></tr>
@@ -175,7 +177,7 @@ python3 -m http.server 8082</pre>
   replaced by a per-measured-block stopping rule that certifies <b>ℓ secret bits at ε = 1e-6</b> —
   <code>ℓ = n_key·(H_min(S_LB) − h(QBER)) − √(2·n_key·ln(1/ε_s))/ln2 − log₂(3/ε)</code>, with S_LB a Hoeffding lower
   bound, the QBER lane charging/​detecting side-channel leakage, and AEP + universal-hash costs subtracted. Measured at
-  50,000 rounds: honest <b>ℓ ≈ 3,100 bits</b>; classical Eve, Bell-blind aligned Eve (QBER ≈ 20%), and noise-parked Eve all
+  50,000 rounds: honest <b>ℓ ≈ 2,025 bits</b>; classical Eve, Bell-blind aligned Eve (QBER ≈ 20%), and noise-parked Eve all
   <b>ℓ = 0 → ABORT</b>. A bootstrap numerical oracle cross-checks ℓ. Full derivation in the whitepaper;
   <code>docs/secmesh-concept.md</code> for rationale.</p>
 

@@ -16,3 +16,6 @@ relink_supervisor_family.py
 
 # node caches
 **/node_modules/.cache
+
+# reference clones used during review (seccore, secmesh-pqsi) — never shipped
+.refs/
