@@ -14,8 +14,8 @@
 \usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage[hidelinks,colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
-\usepackage[round]{authblk}
-\usepackage{natbib}
+\usepackage{authblk}
+\usepackage[numbers]{natbib}   % numeric, because the bibliography is a plain \bibitem list
 
 % ── macros ───────────────────────────────────────────────────────────────────
 \newcommand{\CHSH}{\mathcal{S}}
@@ -45,9 +45,10 @@ Entanglement Fabric:\\
 \large Replacing the Asymptotic CHSH Threshold\\
 with a Certified Stopping Rule}
 \author[1]{SecMesh Research Collective}
-\author[2]{BoogerCheeseOnRye}
-\affiliation[1]{SecMesh Labs --- open-source adversarial network security}
-\affiliation[2]{Corresponding author}
+\author[2]{BoogerCheeseOnRye\\
+\small ORCID \href{https://orcid.org/0009-0003-2158-8376}{0009-0003-2158-8376}}
+\affil[1]{SecMesh Labs --- open-source adversarial network security}
+\affil[2]{Corresponding author}
 \date{2026-09-30}
 
 \begin{document}
@@ -305,6 +306,7 @@ decision authority; the oracle is reported for corroboration.
 \end{remark}
 
 \section{Implementation in the fabric}
+\begin{sloppypar}
 The gate is implemented in the fabric engine's module \code{entangle-qkd.mjs}
 with helpers \code{minEntropyFromChsh}, \code{chshLowerConfidence},
 \code{keyQBER}, \code{finiteKeyBits}, \code{numericalOracle}, and a per-link
@@ -317,6 +319,7 @@ Per-link certified bits, $\QBER$, and agreement are surfaced on each peer's
 status endpoint and in the cluster's JSON output. We also had to scale the
 fabric's control-link dial timeout with the round count so that a full $8$-node
 mesh (28 concurrent links) no longer flakes on a small CPU.
+\end{sloppypar}
 
 \section{Evaluation}\label{sec:eval}
 \subsection{Setup}
@@ -469,7 +472,7 @@ size floor your confidence.}
 \bibitem{tomamichel2012finite} E.~Tomamichel and R.~Renner, \emph{Finite-size
   analysis of a self-testing random number generator}, PRA 85, 2012.
 \bibitem{leftoverhash} J.~Carter and S.~Wigderson, \emph{Universal hash
-  functions}, JCSS 18, 1979; \Sleftover hash lemma.
+  functions}, JCSS 18, 1979; see the leftover hash lemma.
 \bibitem{hoeffding1963} W.~Hoeffding, \emph{Probability inequalities for sums
   of bounded random variables}, JAMS 16, 1963.
 \bibitem{acín2007coherent} M.~Ac\'in, N.~ Gisin, V.~Scarani, \emph{Coherent

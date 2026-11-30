@@ -422,7 +422,7 @@ wiring (handlers, MRI maps, beam physics, feeder, deploy pipeline) with zero GUI
 ## Stable release
 
 The current cut is [`releases/aarkanum-STABLE-20261130.tar.gz`](releases/aarkanum-STABLE-20261130.tar.gz)
-— a verified snapshot of this tree (786 entries, no `.git`, no reference clones),
+— a verified snapshot of this tree (787 entries, no `.git`, no reference clones),
 with a `.sha256` beside it. [`CHANGELOG.md`](CHANGELOG.md) records what changed;
 [`releases/README.md`](releases/README.md) has the build rules and verification
 steps. Extract and run `node selfcheck.mjs` → `SELFCHECK-OK: 23/23 green`.
@@ -459,9 +459,12 @@ node node-tests/pq-posture.mjs             # posture gate
 
 ## Papers
 
+Author: Aarkanum Laboratories (BoogerCheeseOnRye) — ORCID
+[0009-0003-2158-8376](https://orcid.org/0009-0003-2158-8376).
+
 | Paper | Source | PDF |
 | --- | --- | --- |
-| *Finite-Key Security for a Discrete-Variable E91 Entanglement Fabric* — replaces the asymptotic CHSH threshold with a certified stopping rule | [`docs/secmesh-finite-key/finite-key-e91.tex`](docs/secmesh-finite-key/finite-key-e91.tex) (reproduce the table with `node docs/secmesh-finite-key/table.mjs`) | build locally |
+| *Finite-Key Security for a Discrete-Variable E91 Entanglement Fabric* — replaces the asymptotic CHSH threshold with a certified stopping rule | [`docs/secmesh-finite-key/finite-key-e91.tex`](docs/secmesh-finite-key/finite-key-e91.tex) (reproduce the table with `node docs/secmesh-finite-key/table.mjs`) | [`finite-key-e91.pdf`](docs/secmesh-finite-key/finite-key-e91.pdf) |
 | *Eshkol as a Differentiable Numerics Layer for a Quantum-Secured Mesh* — what the cited language paper claims, and what the five AD modules differentiate | [`docs/eshkol/eshkol-ad.tex`](docs/eshkol/eshkol-ad.tex) | [`eshkol-ad.pdf`](docs/eshkol/eshkol-ad.pdf) |
 | *SecMesh: A Self-Stabilizing Defense Field over Sealed Hybrid Links and a Finite-Key Entanglement Fabric* — the architecture as implemented, with the link protocol, threat model, evaluation and limits | [`docs/secmesh-architecture/secmesh-architecture.tex`](docs/secmesh-architecture/secmesh-architecture.tex) | [`secmesh-architecture.pdf`](docs/secmesh-architecture/secmesh-architecture.pdf) |
 

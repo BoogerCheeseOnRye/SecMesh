@@ -6,7 +6,7 @@ tarball. What changed in each cut is recorded in [`../CHANGELOG.md`](../CHANGELO
 
 | release | entries | size | self-check |
 | --- | --- | --- | --- |
-| [`aarkanum-STABLE-20261130.tar.gz`](aarkanum-STABLE-20261130.tar.gz) | 786 | ~8.5 MB | 23/23 probes · pen 54/54 |
+| [`aarkanum-STABLE-20261130.tar.gz`](aarkanum-STABLE-20261130.tar.gz) | 787 | ~8.5 MB | 23/23 probes · pen 54/54 |
 | [`aarkanum-STABLE-20260915.tar.gz`](aarkanum-STABLE-20260915.tar.gz) | 738 | ~7.9 MB | previous cut |
 
 The `.sha256` file next to each tarball is the checksum of that exact artifact.

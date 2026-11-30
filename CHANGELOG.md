@@ -6,7 +6,7 @@ verified snapshot of it, not a separate code line.
 
 ## STABLE 2026-11-30
 
-`releases/aarkanum-STABLE-20261130.tar.gz` — 786 entries, ~8.5 MB. Self-check
+`releases/aarkanum-STABLE-20261130.tar.gz` — 787 entries, ~8.5 MB. Self-check
 green: **23/23 probes**, `agent-pen` **54/54 invariants**.
 
 ### Added
@@ -55,6 +55,8 @@ green: **23/23 probes**, `agent-pen` **54/54 invariants**.
 
 ### Changed
 
+- Paper bylines now carry the author ORCID 0009-0003-2158-8376 (all three papers).
+- The finite-key paper compiles for the first time (wrong `authblk`/`natbib` options, an undefined `\Sleftover`) and ships a built PDF.
 - The Eshkol paper's "this repository does not ship or execute Eshkol" boundary
   was rewritten to match reality: modules vendored and executed as a
   cross-check, native toolchain still absent.
