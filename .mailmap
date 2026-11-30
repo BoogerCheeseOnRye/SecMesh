@@ -1,0 +1,4 @@
+# Display authors by username, never by personal address.
+# This rewrites how existing commits are *shown* (git log, blame, shortlog,
+# GitHub's commit views); it does not alter any commit object.
+BoogerCheeseOnRye <BoogerCheeseOnRye@users.noreply.github.com> <BoogerCheeseOnRye@proton.me>
