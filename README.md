@@ -419,6 +419,14 @@ wiring (handlers, MRI maps, beam physics, feeder, deploy pipeline) with zero GUI
 | `eshkol-ad.mjs` | **AD cross-check**: the five vendored Eshkol `.esk` modules are evaluated and every printed derivative must match an independently written closed form (or a finite difference of the same function) within a stated tolerance — and the `.esk` min-entropy bound must equal the finite-key gate's, because a second implementation is only worth running if it can disagree |
 | `sweep-novel.mjs` | novel-vector sweep: 3 unseen attack shapes (jittered flood / overdrive / telegr) — behavior repels more than baseline |
 
+## Stable release
+
+The current cut is [`releases/aarkanum-STABLE-20261130.tar.gz`](releases/aarkanum-STABLE-20261130.tar.gz)
+— a verified snapshot of this tree (786 entries, no `.git`, no reference clones),
+with a `.sha256` beside it. [`CHANGELOG.md`](CHANGELOG.md) records what changed;
+[`releases/README.md`](releases/README.md) has the build rules and verification
+steps. Extract and run `node selfcheck.mjs` → `SELFCHECK-OK: 23/23 green`.
+
 ## Crypto posture (2026-11-30)
 
 The fabric used to speak cleartext newline JSON on an open port. Every link is now
