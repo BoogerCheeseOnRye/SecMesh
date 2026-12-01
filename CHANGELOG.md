@@ -57,6 +57,10 @@ green: **23/23 probes**, `agent-pen` **54/54 invariants**.
 
 - Paper bylines now carry the author ORCID 0009-0003-2158-8376 (all three papers).
 - The finite-key paper compiles for the first time (wrong `authblk`/`natbib` options, an undefined `\Sleftover`) and ships a built PDF.
+- `selfcheck.mjs` is now self-diagnosing: per-probe timing, a full log written on
+  failure (`node-tests/.selfcheck-fail-*.log`), a single disclosed retry for the
+  timing-sensitive loopback probes (`PASS*` names the failed assertion), and
+  `--strict` / `--only <probe>` for CI and debugging.
 - The Eshkol paper's "this repository does not ship or execute Eshkol" boundary
   was rewritten to match reality: modules vendored and executed as a
   cross-check, native toolchain still absent.

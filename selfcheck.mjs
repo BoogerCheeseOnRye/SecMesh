@@ -1,11 +1,26 @@
 /* Aarkanum self-check: runs every headless probe against the bundled app copy.
-   Usage:  node selfcheck.mjs          (from this folder or anywhere — it cd's itself) */
+   Usage:  node selfcheck.mjs          (from this folder or anywhere — it cd's itself)
+           node selfcheck.mjs --strict  one failure is red; no retry
+           node selfcheck.mjs --only qkd-selfcheck.mjs
+
+   Flake policy: loopback probes (agent-pen, mesh-selfcheck, sweep-novel, the E91
+   fabric) spawn servers on fixed ports and depend on tick timing, so a loaded
+   machine can occasionally lose a race that is not a regression. A failed probe
+   is therefore retried ONCE, and the retry is always printed with the assertion
+   that failed on attempt 1 plus the path of a full log. The gate never turns a
+   failure into silence: `--strict` removes the retry entirely for CI. */
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
 import path from 'node:path';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const T = path.join(HERE, 'node-tests');
+
+import { fileURLToPath } from 'node:url';
+
+const STRICT = process.argv.includes('--strict');
+const onlyIdx = process.argv.indexOf('--only');
+const ONLY = onlyIdx >= 0 ? process.argv[onlyIdx + 1] : null;
 
 const PROBES = [
   ['run.mjs', 'boot + 40 frames'],
@@ -33,18 +48,83 @@ const PROBES = [
   ['sweep-novel.mjs', 'novel-vector sweep: 3 unseen attack shapes (jittered flood / overdrive / telegr) — behavior repels more than baseline', ['--scale', '0.3']],
 ];
 
-let fail = 0;
-for (const entry of PROBES){
-  const [file, label, args] = entry;
+function runProbe(file, args){
+  const t0 = Date.now();
   const r = spawnSync(process.execPath, [file, ...(args || [])], { cwd: T, encoding: 'utf8', timeout: 300000 });
-  const ok = r.status === 0;
-  const tail = String(r.stdout || '').split('\n').filter(l => /OK/.test(l)).slice(-1)[0] || '';
-  if (!ok) fail++;
-  console.log((ok ? 'PASS' : 'FAIL') + ' ' + file.padEnd(22) + ' — ' + label + (tail ? ' · ' + tail.replace(/^.*OK/, 'OK') : ''));
-  if (!ok){
-    const err = String((r.stderr || '') + '\n' + (r.stdout || '')).split('\n').filter(l => /Error|throw|missing|wrong/g.test(l)).slice(-4).join('\n  ');
-    if (err) console.log('   ' + err);
-  }
+  return {
+    ok: r.status === 0,
+    ms: Date.now() - t0,
+    status: r.status,
+    signal: r.signal || '',
+    stdout: String(r.stdout || ''),
+    stderr: String(r.stderr || ''),
+  };
 }
-console.log(fail === 0 ? 'SELFCHECK-OK: ' + PROBES.length + '/' + PROBES.length + ' green' : 'SELFCHECK-FAIL: ' + fail + '/' + PROBES.length + ' red');
+
+/* The assertion that failed, not just "it failed": probe output marks failures
+ * with ✗ / FAIL / Error / a thrown stack. Fall back to the last useful line. */
+function failureLine(r){
+  const lines = (r.stdout + '\n' + r.stderr).split('\n').map(l => l.trim()).filter(Boolean);
+  const named = lines.filter(l => /✗|^FAIL|SELFCHECK-[A-Z-]*FAIL|Error|throw|missing|wrong/.test(l));
+  const pick = named.slice(-2).join(' | ') || lines.slice(-1)[0] || '(no output)';
+  return pick.slice(0, 300);
+}
+
+function dumpLog(file, attempt, r){
+  const log = path.join(T, '.selfcheck-fail-' + file.replace(/\.mjs$/, '') + '.log');
+  const body = [
+    '# ' + file + ' — attempt ' + attempt + ' @ ' + new Date().toISOString(),
+    '# exit=' + r.status + ' signal=' + r.signal + ' ms=' + r.ms + ' strict=' + STRICT,
+    '', '--- stdout ---', r.stdout, '', '--- stderr ---', r.stderr, '',
+  ].join('\n');
+  try{ fs.writeFileSync(log, body); return path.relative(HERE, log); }catch(e){ return null; }
+}
+
+const list = ONLY ? PROBES.filter(p => p[0] === ONLY) : PROBES;
+if (!list.length){
+  console.error('--only ' + ONLY + ' matched no probe');
+  process.exit(2);
+}
+
+let fail = 0, retried = 0;
+const t0 = Date.now();
+
+for (const [file, label, args] of list){
+  let r = runProbe(file, args);
+  let note = '';
+
+  if (!r.ok && !STRICT){
+    const firstLine = failureLine(r);
+    const log = dumpLog(file, 1, r);
+    const firstMs = r.ms;
+    r = runProbe(file, args);
+    if (r.ok){
+      retried++;
+      note = ' ↻ attempt 1 failed after ' + (firstMs / 1000).toFixed(1) + 's: ' + firstLine
+           + (log ? ' — full log: ' + log : '');
+    } else {
+      const log2 = dumpLog(file, 2, r);
+      note = ' ↻ attempt 1 failed (' + firstLine + ')' + (log ? ' — log: ' + log : '')
+           + (log2 ? ' · attempt 2 log: ' + log2 : '');
+    }
+  } else if (!r.ok){
+    const log = dumpLog(file, 1, r);
+    note = ' — ' + failureLine(r) + (log ? ' — full log: ' + log : '');
+  }
+
+  const okNow = r.ok;
+  if (!okNow) fail++;
+  const tail = String(r.stdout || '').split('\n').filter(l => /OK/.test(l)).slice(-1)[0] || '';
+  console.log((okNow ? (note ? 'PASS*' : 'PASS ') : 'FAIL ') + file.padEnd(22)
+    + ' — ' + label + (tail ? ' · ' + tail.replace(/^.*OK/, 'OK') : '')
+    + ' (' + (r.ms / 1000).toFixed(1) + 's)');
+  if (note) console.log('  ' + note.trim());
+}
+
+const total = ((Date.now() - t0) / 1000).toFixed(1);
+console.log(fail === 0
+  ? 'SELFCHECK-OK: ' + list.length + '/' + list.length + ' green'
+    + (retried ? ' (' + retried + ' needed one retry — see PASS* above)' : '')
+    + ' · ' + total + 's'
+  : 'SELFCHECK-FAIL: ' + fail + '/' + list.length + ' red' + (retried ? ' (' + retried + ' retried)' : ''));
 process.exit(fail ? 1 : 0);

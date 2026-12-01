@@ -361,6 +361,13 @@ served locally next to `serve.js` — see "Entanglement fabric across devices" a
 node selfcheck.mjs
 ```
 Expected: `PASS` on all 23 suites, ending with `SELFCHECK-OK: 23/23 green`.
+Each line carries its duration. The loopback probes (`agent-pen`, `mesh-selfcheck`,
+`sweep-novel`, the E91 fabric) spawn servers on fixed ports and depend on tick
+timing, so a loaded machine can lose a race that is not a regression: a failed
+probe is retried **once**, and the retry is never silent — it prints `PASS*` with
+the assertion that failed on attempt 1 and the path of a full log under
+`node-tests/.selfcheck-fail-*.log`. For CI, `node selfcheck.mjs --strict` removes
+the retry and makes any failure red; `--only <probe>.mjs` runs a single probe.
 
 > The entanglement gate (`qkd-selfcheck.mjs`) runs on its own sandbox port base
 > (2600x) so it never collides with a live fabric — it is safe to run while the
