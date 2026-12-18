@@ -57,7 +57,7 @@ verified snapshot of it, not a separate code line.
 
 ### Python package (published 2026-12-18)
 
-- **PyPI metadata** — `pyproject.toml` with setuptools, `secmesh` 0.1.0
+- **PyPI metadata** — `pyproject.toml` with setuptools, `secmesh` 0.1.1
   (distribution name confirmed; PyPI name was free), Python ≥ 3.10, no runtime
   dependencies, MIT license (`LICENSE`, SPDX metadata), and the `secmesh`
   console script. The wheel and sdist bundle the offline `app/` tree under
@@ -69,8 +69,9 @@ verified snapshot of it, not a separate code line.
   `.github/workflows/checks.yml` (Python 3.10/3.12 build + `twine check` +
   wheel install/CLI check, plus Node 24 `selfcheck.mjs`), and
   `.github/workflows/publish.yml` (manual build, `PYPI_API_TOKEN` or trusted
-  publishing). Published as `secmesh 0.1.0` on 2026-12-18 through the manual
-  workflow and the PyPI trusted publisher.
+  publishing). Published `secmesh 0.1.0` and then `0.1.1` on 2026-12-18 through
+  the manual workflow and the PyPI trusted publisher; 0.1.1 refreshes the PyPI
+  page description with the updated README.
 
 ## STABLE 2026-11-30
 

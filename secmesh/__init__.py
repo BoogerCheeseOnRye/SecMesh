@@ -5,6 +5,6 @@ The wheel bundles the offline web app under ``secmesh/app``. Run
 and ``secmesh selftest`` to check that the bundle is complete.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = ["__version__"]
