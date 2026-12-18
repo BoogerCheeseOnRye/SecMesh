@@ -19,6 +19,7 @@ import { runLink } from './entangle-qkd.mjs';
 import {
   loadIdentity, pinPeer, shortFp,
   handshakeInitiator, handshakeResponder, capabilities,
+  SUITE_ID, KEX_LABEL,
 } from './mesh-link.mjs';
 
 const ARGS = process.argv.slice(2);
@@ -31,13 +32,14 @@ const P_CTL = +arg('control', P_ENT + 1000);
 const P_STA = +arg('status', P_CTL + 1);
 const NAME  = arg('name', 'node');
 // ── sealed link layer (default ON) ──────────────────────────────────────────
-// Every fabric link is an authenticated, encrypted channel: Ed25519 identity,
-// X25519 ⊕ ML-KEM-768 hybrid when the runtime has FIPS 203, AEAD frames with a
-// strict counter. `--sealed 0` restores the legacy cleartext newline-JSON wire
-// ONLY for compatibility debugging; the console reports which mode is live.
+// Every fabric link is an authenticated, encrypted channel with ONE fixed suite:
+// Ed25519 identity + X448 ⊕ ML-KEM-1024 ⊕ FrodoKEM-1344-SHAKE, SHAKE256 +
+// HKDF-SHA3-512 combiner, AEAD frames with a strict counter. There is no
+// allow-pq / require-pq switch and no classical fallback: a runtime that lacks
+// X448 or ML-KEM-1024 fails closed (SUITE_UNAVAILABLE). `--sealed 0` restores
+// the legacy cleartext newline-JSON wire ONLY for compatibility debugging; the
+// console reports which mode is live.
 const SEALED = arg('sealed', '1') !== '0';
-const REQUIRE_PQ = arg('require-pq', '0') === '1';
-const ALLOW_PQ = arg('allow-pq', '1') !== '0';
 const LINK_DIR = arg('link-dir', process.env.SECMESH_LINK_DIR || '');
 // --peer-key name=fp;name=fp  → out-of-band pins (skip TOFU for those names)
 const EXPLICIT_PINS = (() => {
@@ -64,12 +66,12 @@ function enforcePin(peerName, peerFp){
   pinPeer({ dir: LINK_DIR || undefined, name: peerName, fp: peerFp });
 }
 async function sealResponder(sock){
-  const link = await handshakeResponder(sock, { identity, name: NAME, allowPq: ALLOW_PQ, requirePq: REQUIRE_PQ });
+  const link = await handshakeResponder(sock, { identity, name: NAME });
   await enforcePin(link.meta.peerName, link.meta.peerFp);
   return link;
 }
 async function sealInitiator(sock){
-  const link = await handshakeInitiator(sock, { identity, name: NAME, allowPq: ALLOW_PQ, requirePq: REQUIRE_PQ });
+  const link = await handshakeInitiator(sock, { identity, name: NAME });
   await enforcePin(link.meta.peerName, link.meta.peerFp);
   return link;
 }
@@ -203,12 +205,16 @@ httpServe((req, res) => {
       uptimeMs: Date.now() - upSince,
       link: {
         sealed: SEALED,
-        requirePq: REQUIRE_PQ,
+        suite: SUITE_ID,
+        kex: KEX_LABEL,
+        requirePq: true,
         identityFp: identity ? shortFp(identity.fp) : null,
-        runtimeMlKem: caps.mlkem,
+        runtimeX448: caps.x448,
+        runtimeMlKem1024: caps.mlkem1024,
+        runtimeFrodoKem: caps.frodokem ? '1344-shake-js' : 'missing',
         pqLinks: live.filter(l => l.pq).length,
         links: live.length,
-        mode: live.length ? (live.every(l => l.pq) ? 'hybrid-pq' : live.some(l => l.pq) ? 'mixed' : (SEALED ? 'classical-only' : 'cleartext')) : (SEALED ? 'idle' : 'cleartext'),
+        mode: live.length ? (live.every(l => l.pq) ? 'tri-hybrid-pq' : 'degraded') : (SEALED ? 'idle' : 'cleartext'),
       },
       links: live.map(l => ({
         link: l.id, role: l.role, peer: l.peer, n: l.n, eve: l.eve || 0,

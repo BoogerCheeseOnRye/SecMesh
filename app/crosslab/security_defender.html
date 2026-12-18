@@ -790,7 +790,9 @@ const canvas = document.createElement('canvas');
 const wrapEl = document.getElementById('stage3d');
 wrapEl.appendChild(canvas);
 const renderer = new THREE.WebGLRenderer({ antialias: true, canvas });
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+const _DPR_CAP = Math.min(devicePixelRatio || 1, 2);
+let _dprCur = _DPR_CAP, _dprSlow = 0;
+renderer.setPixelRatio(_dprCur);
 renderer.setClearColor(0x04060d);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 300);
@@ -798,6 +800,7 @@ camera.position.set(8, 4.5, 8);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = 0.08; controls.target.set(0, 0, 0);
 controls.maxDistance = 70; controls.minDistance = 3;
+let _frameRate = 1;                   // 60 Hz-frame equivalent for tuned per-frame constants
 
 // ── auto-focus: after the autonomous layers have had a chance to repel, the
 // camera drifts to the nodes still under sustained attack ──────────────────
@@ -826,7 +829,7 @@ function fitFabricView(){
 }
 function stepViewFit(){
   if (!viewFit) return;
-  viewFit.t += 0.035;
+  viewFit.t += 0.035 * _frameRate;
   const k = 1 - Math.pow(1 - Math.min(1, viewFit.t), 3);   // ease-out cubic
   camera.position.lerp(viewFit.pos, k);
   controls.update();
@@ -918,7 +921,7 @@ function pinSurface(){
     const x = sim.nodePos[i*3], y = sim.nodePos[i*3+1], z = sim.nodePos[i*3+2];
     // latitude return: each node gently rides back to the latitude ring it was
     // seeded on, so neither polar cap can ever drain into the other hemisphere.
-    const yy = (i === 0 || i === N - 1) ? y : y + (seedY[i] * GLOBE_R - y) * 0.08;
+    const yy = (i === 0 || i === N - 1) ? y : y + (seedY[i] * GLOBE_R - y) * (1 - Math.pow(0.92, _frameRate));
     const r = Math.hypot(x, yy, z) || 1e-4;
     const k = GLOBE_R / r;
     sim.nodePos[i*3] = x * k; sim.nodePos[i*3+1] = yy * k; sim.nodePos[i*3+2] = z * k;
@@ -952,7 +955,7 @@ function pinSurface(){
     const x = sim.nodePos[i*3], y = sim.nodePos[i*3+1], z = sim.nodePos[i*3+2];
     if (i === 0 || i === N - 1){
       const sgn = i === 0 ? 1 : -1;
-      const a = 0.5;                       // pull toward the axis 50% every frame
+      const a = 1 - Math.pow(0.5, _frameRate);   // pull toward the axis (50% at 60 Hz)
       const nx = x * a, nz = z * a, ny = sgn * GLOBE_R;
       const l = Math.hypot(nx, ny, nz) || 1e-4;
       sim.nodePos[i*3] = nx * GLOBE_R / l;
@@ -1032,7 +1035,7 @@ function pinSurface(){
       a.px = bx; a.py = by; a.pz = bz;
       a.hopFrom = i1; a.hopT = 1;
     } else {
-      a.hopT += a.hopSpeed;
+      a.hopT += a.hopSpeed * _frameRate;
       if (a.hopT >= 1) a.hopT = 1;
       const sw = Math.sin(ang) || 1e-6;
       const w0 = Math.sin((1 - a.hopT) * ang) / sw;
@@ -2000,6 +2003,10 @@ const atkRed = new THREE.Color(0xff3355), atkHot = new THREE.Color(0xff2200);
 const defGreen = new THREE.Color(0x33ff77), defWhite = new THREE.Color(0xccffe6);
 const quarAmber = new THREE.Color(0xffbe3c);
 
+const _cUnder = new THREE.Color(0xff3355);
+const _cFocus = new THREE.Color(0xffffff);
+const _cWhite = new THREE.Color(0xffffff);
+const _cScratch = new THREE.Color();
 function draw(){
   // per-frame width so the field reads heterogeneous whatever the weights drift to
   let wmin = Infinity, wmax = -Infinity;
@@ -2014,10 +2021,10 @@ function draw(){
     const w = sim.compromised.has(i) ? 0 : sim.nodeWeight[i];
     const wint = (w - wmin) / wspan;
     const under = probeMark.has('n' + i);
-    let c = nodeWeak.clone().lerp(nodeBase, 0.45 + 0.55 * wint);
-    if (under) c = new THREE.Color(0xff3355);
-    if (i === focusedNode) c.lerp(new THREE.Color(0xffffff), 0.5);
-    nodeCol[i*3] = c.r; nodeCol[i*3+1] = c.g; nodeCol[i*3+2] = c.b;
+    _cScratch.copy(nodeWeak).lerp(nodeBase, 0.45 + 0.55 * wint);
+    if (under) _cScratch.copy(_cUnder);
+    if (i === focusedNode) _cScratch.lerp(_cFocus, 0.5);
+    nodeCol[i*3] = _cScratch.r; nodeCol[i*3+1] = _cScratch.g; nodeCol[i*3+2] = _cScratch.b;
   }
   nodeGeo.attributes.position.needsUpdate = true;
   nodeGeo.attributes.color.needsUpdate = true;
@@ -2028,8 +2035,8 @@ function draw(){
     const w = sim.compromised.has(i) ? 0 : sim.nodeWeight[i];
     if (w < heavyTh) continue;
     nodeHvPos[hi*3] = sim.nodePos[i*3]; nodeHvPos[hi*3+1] = sim.nodePos[i*3+1]; nodeHvPos[hi*3+2] = sim.nodePos[i*3+2];
-    const hc = nodeBase.clone().lerp(new THREE.Color(0xffffff), 0.5 * (w - wmin) / wspan);
-    nodeHvCol[hi*3] = hc.r; nodeHvCol[hi*3+1] = hc.g; nodeHvCol[hi*3+2] = hc.b;
+    _cScratch.copy(nodeBase).lerp(_cWhite, 0.5 * (w - wmin) / wspan);
+    nodeHvCol[hi*3] = _cScratch.r; nodeHvCol[hi*3+1] = _cScratch.g; nodeHvCol[hi*3+2] = _cScratch.b;
     hi++;
   }
   for (let i = hi; i < N; i++){ nodeHvPos[i*3]=0; nodeHvPos[i*3+1]=0; nodeHvPos[i*3+2]=0; }
@@ -2146,7 +2153,7 @@ function draw(){
   pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
   pGeo.setDrawRange(0, idx);
 
-  rings.rotation.y += 0.0004;
+  rings.rotation.y += 0.0004 * _frameRate;
   if (selected && (selected.px !== undefined)){
     selRing.position.set(selected.px, selected.py, selected.pz);
     selRing.visible = true;
@@ -2186,8 +2193,8 @@ function updateAutoFocus(){
     _vDir.subVectors(camera.position, focusTgt);
     if (_vDir.lengthSq() < 0.0001) _vDir.set(0, 1, 0); else _vDir.normalize();
     const wantPos = focusTgt.clone().addScaledVector(_vDir, d);
-    camera.position.lerp(wantPos, 0.05);
-    controls.target.lerp(focusTgt, 0.1);
+    camera.position.lerp(wantPos, 1 - Math.pow(0.95, _frameRate));
+    controls.target.lerp(focusTgt, 1 - Math.pow(0.9, _frameRate));
     focusActive = true;
     if (hint){ hint.style.display = 'block'; hint.innerHTML = '⛨ focusing sustained attack · <b>' + names + '</b> · drag to break'; }
   } else {
@@ -2196,14 +2203,32 @@ function updateAutoFocus(){
   }
 }
 
-function animate(){
+let _lastFrameT = 0, _simAcc = 0;
+function animate(now){
   requestAnimationFrame(animate);
-  sim.update(8);
+  if (typeof now !== 'number') now = performance.now();
+  const dt = _lastFrameT ? Math.min(50, Math.max(0, now - _lastFrameT)) : 16.6667;
+  _lastFrameT = now;
+  const rate = dt / 16.6667;
+  _frameRate = rate;
+  // physics + HUD aimed at the 120 Hz budget: keep the same simulation speed
+  // per second at any refresh rate and drop resolution only if frames run long
+  if (dt > 10.5 && _dprCur > 1){
+    if (++_dprSlow >= 45){
+      _dprSlow = 0; _dprCur = Math.max(1, _dprCur - 0.25);
+      renderer.setPixelRatio(_dprCur);
+    }
+  } else if (dt < 7.5){
+    _dprSlow = Math.max(0, _dprSlow - 1);
+  }
+  _simAcc += rate;
+  let guard = 4;
+  while (_simAcc >= 1 && guard-- > 0){ sim.update(8); _simAcc -= 1; }
   updateAutoFocus();
   stepViewFit();
   pinSurface();
   draw();
-  efGroup.rotation.y += 0.0012;
+  efGroup.rotation.y += 0.0012 * rate;
   const tie = performance.now() / 1000;
   // ── the bands roll against each other on OPPOSING fixed tilts: the main
   // entangled ring (efRingHost, +X) and the physical band (efPhysGroup, −X).
@@ -2213,18 +2238,18 @@ function animate(){
   // direction (never a back-and-forth wobble) and reads as stable geometry.
   for (let hi = 0; hi < efHostRings.length; hi++){
     const p = efHostRings[hi], prec = p.userData.prec;
-    p.rotation.y += prec.rate;                          // steady same-sense precession
-    ringOf(p).rotation.y += prec.roll;                  // in-plane roll (separate wheel drift)
+    p.rotation.y += prec.rate * rate;                   // steady same-sense precession
+    ringOf(p).rotation.y += prec.roll * rate;           // in-plane roll (separate wheel drift)
   }
-  efPhysGroup.rotation.y += CH_RING_SPIN;
+  efPhysGroup.rotation.y += CH_RING_SPIN * rate;
   efPhysGroup.rotation.x = CH_TILT;
   for (const m of efPool.values()){
     const rings = m.userData && m.userData.rings;       // per-phone satellite carousels (2 when at max nodes)
     if (rings){
       for (let i = 0; i < rings.length; i++){
         const p = rings[i], prec = p.userData.prec;
-        p.rotation.y += prec.rate;                      // same-sense precession, differing rates
-        ringOf(p).rotation.y += prec.roll;
+        p.rotation.y += prec.rate * rate;               // same-sense precession, differing rates
+        ringOf(p).rotation.y += prec.roll * rate;
       }
     }
     const dash = m.userData && m.userData.dash;        // each device's own surface crawls
@@ -2250,22 +2275,33 @@ function animate(){
 }
 
 // ── stats ───────────────────────────────────────────────────────────────
+const _statEls = Object.create(null), _statTxt = Object.create(null);
+let _lastPhaseCls = '';
+function statEl(id){ return _statEls[id] || (_statEls[id] = $(id)); }
+function setStat(id, txt){
+  if (_statTxt[id] === txt) return;
+  const e = statEl(id);
+  if (!e) return;
+  _statTxt[id] = txt;
+  e.textContent = txt;
+}
 function refreshStats(){
   const quar = sim.quarantined.size, comp = sim.compromised.size;
   const guards = sim.countRole ? sim.countRole('defender') : 0;
   const probes = probeMark.size;
-  $('pillNodes').textContent = N + ' nodes';
-  $('pillGuards').textContent = guards + ' guards';
-  $('pillProbes').textContent = probes + ' probes';
-  $('sNodes').textContent = N;
-  $('sGuards').textContent = guards;
-  $('sFire').textContent = CFG.firewall.toFixed(2);
-  $('sQuar').textContent = quar;
-  $('sComp').textContent = comp;
-  $('sMesh').textContent = '10.42.0.0/16 · ' + N + ' nodes';
-  $('phase').textContent = probes > 0 ? 'UNDER TEST' : (quar > 0 ? 'ISOLATING' : 'HARMONY');
-  $('phase').className = 'pill ' + (probes > 0 ? 'amber' : (quar > 0 ? 'amber' : 'green'));
-  $('pillBlocked').textContent = (agentOk && agentStatus && agentStatus.blocked ? agentStatus.blocked : 0) + ' blocked';
+  setStat('pillNodes', N + ' nodes');
+  setStat('pillGuards', guards + ' guards');
+  setStat('pillProbes', probes + ' probes');
+  setStat('sNodes', String(N));
+  setStat('sGuards', String(guards));
+  setStat('sFire', CFG.firewall.toFixed(2));
+  setStat('sQuar', String(quar));
+  setStat('sComp', String(comp));
+  setStat('sMesh', '10.42.0.0/16 · ' + N + ' nodes');
+  setStat('phase', probes > 0 ? 'UNDER TEST' : (quar > 0 ? 'ISOLATING' : 'HARMONY'));
+  const phaseCls = 'pill ' + (probes > 0 ? 'amber' : (quar > 0 ? 'amber' : 'green'));
+  if (phaseCls !== _lastPhaseCls){ _lastPhaseCls = phaseCls; const pe = statEl('phase'); if (pe) pe.className = phaseCls; }
+  setStat('pillBlocked', (agentOk && agentStatus && agentStatus.blocked ? agentStatus.blocked : 0) + ' blocked');
 }
 
 // ── deck actions ────────────────────────────────────────────────────────
@@ -3602,7 +3638,7 @@ function ensureHpPanes(){
     '<p>Open the page from <code>node app/serve.js</code> (http://<host>:8081/crosslab/security_defender.html) — the self-test needs its <code>/run-self-test</code> endpoint, and &#9989; the <b>⇩ download project</b> button pulls a fresh package into your Downloads folder.</p>' +
     '<div class="hp-sec">long-haul gates (before any real deployment)</div>' +
     '<ul class="hp-facts">' +
-    '<li>gate: <code>node selfcheck.mjs</code> — 23/23 covers the map, physics, entanglement fabric, the sealed hybrid link layer, crypto posture, agent pen, PQ-TLS and the A/B defense suite;</li>' +
+    '<li>gate: <code>node selfcheck.mjs</code> — 25/25 covers the map, physics, entanglement fabric, the sealed X448+ML-KEM-1024+FrodoKEM-1344-SHAKE link layer, crypto posture, agent pen, PQ-TLS and the A/B defense suite;</li>' +
     '<li>bench: <code>qkd-cluster.mjs --self --nodes 4 --rounds 40000</code> — stability, S̄ ≈ 2.84, bits ≈ n/9;</li>' +
     '</ul>' +
     '<div class="hp-sec">rules</div>' +

@@ -49,7 +49,9 @@ const app = {
 const canvas = document.getElementById('lab');
 const wrap = document.getElementById('labWrap');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'low-power', preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const _DPR_CAP = 2;
+let _dprCur = Math.min(window.devicePixelRatio || 1, _DPR_CAP);
+renderer.setPixelRatio(_dprCur);
 renderer.setClearColor(0x05070f, 1);
 
 const scene = new THREE.Scene();
@@ -106,8 +108,12 @@ function getSandMat(){
 const lineFog = new THREE.FogExp2(0x05070f, 0.035);
 scene.fog = lineFog;
 
+let _vw = 0, _vh = 0;
 function resize(){
-  const w = wrap.clientWidth, h = wrap.clientHeight;
+  // In crossWall mode the lab wrap is display:none; keep the renderer buffer
+  // sized to the overlay (which is the full viewport) so tile blits stay crisp.
+  const { w, h } = crossWallState.on ? wallSize() : { w: wrap.clientWidth, h: wrap.clientHeight };
+  _vw = w; _vh = h;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -636,6 +642,9 @@ function updateBonds(){
 }
 const bdColor = [0.9, 0.7, 0.4];
 
+const _beamUpY = new THREE.Vector3(0, 1, 0);
+const _beamUpZ = new THREE.Vector3(0, 0, 1);
+const _beamDir = new THREE.Vector3();
 function updateExtras(){
   const h = app.ch.size;
   const hs = h * S * 2.2;
@@ -667,8 +676,8 @@ function updateExtras(){
         else m.color.setRGB(0.55 + 0.4 * t, 0.9 - 0.55 * t, 0.2);
         m.opacity = (type === 'pulse' ? 0.10 + 0.34 * t : type === 'flood' ? 0.05 + 0.18 * t : type === 'trap' ? 0.04 + 0.14 * t : 0.08 + 0.28 * t) * strobe;
         const ud = beamDirVec(b);
-        const uv = new THREE.Vector3(ud[0], ud[1], ud[2]);
-        beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), uv);
+        _beamDir.set(ud[0], ud[1], ud[2]);
+        beam.quaternion.setFromUnitVectors(_beamUpY, _beamDir);
         const o = [b.offx || 0, b.offy || 0, b.offz || 0];
         beam.position.set(o[0], o[1], o[2]);
         // emitter lens on the wall the beam leaves + footprint it burns on the far wall
@@ -685,7 +694,7 @@ function updateExtras(){
         }
         if (foot){
           foot.position.set(o[0] + ud[0] * mount, o[1] + ud[1] * mount, o[2] + ud[2] * mount);
-          foot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), uv);
+          foot.quaternion.setFromUnitVectors(_beamUpZ, _beamDir);
           const fr = spot / 0.16;
           foot.scale.setScalar(0.5 * fr * (type === 'flood' ? 2.6 : type === 'trap' ? 0.55 : 1) * (0.6 + 0.5 * t));
           const fm = foot.material;
@@ -696,7 +705,7 @@ function updateExtras(){
         // 3D laser-head wireframe casing around the emitter, gated by settings
         const head = laserBoxMeshes[i];
         if (head){
-          head.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), uv);
+          head.quaternion.setFromUnitVectors(_beamUpY, _beamDir);
           const hw = 0.34 * (1 + 0.5 * t) * (spot / 0.16);
           head.scale.set(hw * (type === 'flood' ? 1.7 : 1), 0.5, hw * (type === 'flood' ? 1.7 : 1));
           const hlen = 0.28;
@@ -717,7 +726,7 @@ function updateExtras(){
   }
   furnaceLight.intensity = 0.4 + app.ch.heatPower * 2.2;
   furnaceLight.color.setHex(app.ch.heatPower < 0.4 ? 0x3366ff : 0xff7722);
-  const floor = chamberBox ? chamberBox.getObjectByName('furnace') : null;
+  const floor = chamberFloor;
   if (floor){
     floor.material.opacity = 0.02 + app.ch.heatPower * 0.1;
     floor.material.color.setHex(app.ch.heatPower < 0.4 ? 0x3366ff : 0xff7722);
@@ -808,12 +817,13 @@ function jaccard(aIds, bIds){
 function projectCluster(c){
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   let inFront = false;
+  const vw = _vw || wrap.clientWidth || 1, vh = _vh || wrap.clientHeight || 1;
   for (const a of c.ats){
     _projV.set(a.x * S, a.y * S, a.zz * S).project(camera);
     if (_projV.z >= 1) continue;
     inFront = true;
-    const x = (_projV.x * 0.5 + 0.5) * wrap.clientWidth;
-    const y = (-_projV.y * 0.5 + 0.5) * wrap.clientHeight;
+    const x = (_projV.x * 0.5 + 0.5) * vw;
+    const y = (-_projV.y * 0.5 + 0.5) * vh;
     if (x < x0) x0 = x; if (x > x1) x1 = x;
     if (y < y0) y0 = y; if (y > y1) y1 = y;
   }
@@ -902,10 +912,11 @@ function showTrackPopup(pop, box, tr){
   pop.style.top = y + 'px';
 }
 
+let _trackLayerEl = null, _trackPopupEl = null;
 function updateTracking(){
-  const layer = document.getElementById('trackOverlay');
+  const layer = _trackLayerEl || (_trackLayerEl = document.getElementById('trackOverlay'));
   if (!layer) return;
-  const pop = document.getElementById('trackPopup');
+  const pop = _trackPopupEl || (_trackPopupEl = document.getElementById('trackPopup'));
   if (crossWallState.on){
     layer.style.display = 'none';
     hideTrackPopup(pop);
@@ -2214,7 +2225,8 @@ function runCrossWall(){
   }).filter(Boolean);
   syncWallRate(crossWallState.tiles);
   const n = crossWallState.tiles.length;
-  const cols = pickWallCols(n, wrap.clientWidth || 800, wrap.clientHeight || 600);
+  const { w, h } = wallSize();
+  const cols = pickWallCols(n, w, h);
   crossWallState.cols = cols;
   crossWallState.rows = Math.ceil(n / cols);
   crossWallState.on = true;
@@ -2263,9 +2275,20 @@ function pickWallCols(n, w, h){
   const byWidth = Math.max(1, Math.floor((w - WALL_PAD * 2) / WALL_MIN_CELL));
   return Math.max(1, Math.min(n, byWidth));
 }
+function wallSize(){
+  // #crossWall is position:fixed;inset:0, so it spans the full viewport. The
+  // lab wrap is display:none during crossWall mode, so measuring it there
+  // returns 0 and collapsed the wall into one column of stretched strips.
+  // Prefer the lab wrap when it still reports a size (layout/probe resize), then
+  // fall back to the fullscreen overlay, then the viewport.
+  const ov = document.getElementById('crossWall');
+  const w = (wrap && wrap.clientWidth) || (ov && ov.clientWidth) || window.innerWidth || 800;
+  const h = (wrap && wrap.clientHeight) || (ov && ov.clientHeight) || window.innerHeight || 600;
+  return { w, h };
+}
 function relayoutCrossWall(){
   if (!crossWallState.on || !crossWallState.tiles.length) return;
-  const w = wrap.clientWidth || 800, h = wrap.clientHeight || 600;
+  const { w, h } = wallSize();
   const n = crossWallState.tiles.length;
   const cols = pickWallCols(n, w, h);
   crossWallState.cols = cols;
@@ -2367,7 +2390,7 @@ function buildWallOverlay(){
   const grid = document.createElement('div');
   grid.className = 'cw-grid';
   ov.appendChild(grid);
-  const w = wrap.clientWidth || 800, h = wrap.clientHeight || 600;
+  const { w, h } = wallSize();
   const rects = wallRects(w, h, crossWallState.cols, crossWallState.rows, crossWallState.tiles.length);
   for (let i = 0; i < crossWallState.tiles.length; i++){
     const t = crossWallState.tiles[i];
@@ -2426,7 +2449,7 @@ function updateCrossWallState(dt){
 }
 
 function renderCrossWall(){
-  const w = wrap.clientWidth || 800, h = wrap.clientHeight || 600;
+  const { w, h } = wallSize();
   const dpr = (typeof renderer.getPixelRatio === 'function' ? renderer.getPixelRatio() : 1) || 1;
   renderer.setClearColor(0x04060d, 1);
   if (typeof renderer.clear === 'function') renderer.clear(true, true, true);
@@ -3049,7 +3072,7 @@ function wireControls(){
 function refreshAppUi(){
   const w = wrap.clientWidth || window.innerWidth || 800;
   const h = wrap.clientHeight || window.innerHeight || 600;
-  if (renderer && renderer.setPixelRatio) renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  if (renderer && renderer.setPixelRatio) renderer.setPixelRatio(_dprCur);
   if (renderer && renderer.setSize) renderer.setSize(w, h, false);
   if (renderer && renderer.setClearColor) renderer.setClearColor(0x05070f, 1);
   camera.aspect = w / h;
@@ -3186,11 +3209,15 @@ function syncScopeUi(){
 }
 
 let scopeLastId = 0;
+let _scopeCvs = null, _scopeCtx = null;
 function drawScope(){
-  const cvs = $('scopeCanvas');
-  if (!cvs || !app.ch) return;
+  if (!_scopeCvs){
+    _scopeCvs = $('scopeCanvas');
+    _scopeCtx = (_scopeCvs && typeof _scopeCvs.getContext === 'function') ? _scopeCvs.getContext('2d') : null;
+  }
+  const cvs = _scopeCvs, ctx = _scopeCtx;
+  if (!cvs || !ctx || !app.ch) return;
   const w = cvs.width, h2 = cvs.height;
-  const ctx = cvs.getContext('2d');
   ctx.clearRect(0, 0, w, h2);
   ctx.strokeStyle = 'rgba(90,120,200,0.28)';
   ctx.beginPath();
@@ -5662,10 +5689,27 @@ function focusMenu(id){
 
 let last = performance.now();
 let hudT = 0;
+let _dprSlow = 0;
+function tuneDpr(dtMs){
+  if (!(dtMs > 0) || !renderer || !renderer.setPixelRatio) return;
+  if (dtMs > 10.5 && _dprCur > 1){
+    if (++_dprSlow >= 45){
+      _dprSlow = 0;
+      _dprCur = Math.max(1, _dprCur - 0.25);
+      renderer.setPixelRatio(_dprCur);
+      const sz = crossWallState.on ? wallSize() : { w: wrap.clientWidth || window.innerWidth || 800, h: wrap.clientHeight || window.innerHeight || 600 };
+      if (sz.w > 0 && sz.h > 0) renderer.setSize(sz.w, sz.h, false);
+    }
+  } else if (dtMs < 7.5){
+    _dprSlow = Math.max(0, _dprSlow - 1);
+  }
+}
 function tick(now){
   requestAnimationFrame(tick);
-  const dt = Math.min(40, now - last);
+  const rawDt = now - last;
+  const dt = Math.min(40, rawDt);
   last = now;
+  if (!crossWallState.on) tuneDpr(rawDt);
   if (app.running && app.ch && !crossWallState.on){
     app.ch.advance(dt);
     checkSteps();

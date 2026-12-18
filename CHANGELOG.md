@@ -4,6 +4,57 @@ Releases are date-stamped (`STABLE YYYY-MM-DD`) and ship as a tarball in
 [`releases/`](releases/). The repository is the source of truth; a release is a
 verified snapshot of it, not a separate code line.
 
+## Unreleased — 2026-12-18 (SecMesh-TriHybrid-v2)
+
+### Changed (breaking: link protocol v2)
+
+- **Triple-hybrid key agreement.** The sealed fabric link (`node-tests/mesh-link.mjs`,
+  `LINK_VERSION = 2`) now uses one fixed suite, `SecMesh-TriHybrid-v2`:
+  ephemeral **X448** (~224-bit classical) **⊕** **ML-KEM-1024** (NIST Category 5)
+  **⊕** **FrodoKEM-1344-SHAKE** (unstructured LWE). X25519, NIST P-curves and
+  ML-KEM-768 are gone from the suite; there is no classical-only lane and no
+  `allowPq` / `requirePq` switch. Missing native X448 or ML-KEM-1024 fails closed
+  (`SUITE_UNAVAILABLE`); old v1 / X25519MLKEM768 hellos and 2-of-3 hellos are
+  rejected (`BAD_HELLO` / `SUITE_MISMATCH`).
+- **Explicit combiner.** `node-tests/hybrid-suite.mjs` combines the three shared
+  secrets and the 64-byte SHAKE256 transcript with **SHAKE256** over
+  length-prefixed labelled fields (`SecMesh-TriHybrid-v2|combiner-ikm|`), then
+  expands with **HKDF-SHA3-512** (salt = transcript) and distinct `A->B` / `B->A`
+  info strings into 32-byte direction keys. The session key holds if **any one**
+  component holds (an attacker must break all three). Secrets are zeroed after
+  delivery. Full spec: `docs/secmesh-trihybrid.md`.
+- **Unstructured-lattice hedge added.** `node-tests/frodo1344.mjs` is a pure-JS
+  salted ISO/IEC 18033-2:2006/Amd 2:2026 Clause 14 FrodoKEM-1344-SHAKE
+  (pk 21520 B, ct 21696 B, sk 43088 B, ss 32 B; branchless CDF sampling, full
+  re-encryption, constant-time implicit rejection).
+- **Transcripts and AAD re-domain-separated.** SHAKE256 domain labels for hello
+  (32 B) and transcript (64 B); AEAD AAD is `SecMesh-TriHybrid-v2|frame|seq`.
+- **`entangle-peer` status.** `/e91` publishes `suite`, `kex`, `runtimeX448`,
+  `runtimeMlKem1024`, `runtimeFrodoKem`, `requirePq: true`, and `mode:
+  tri-hybrid-pq`. `--allow-pq` / `--require-pq` are removed.
+- **New gates.** `node-tests/frodo1344-kat.mjs` (reference KAT count 0 +
+  implicit rejection, 6/6), `node-tests/hybrid-suite.mjs --selftest`
+  (19/19), `mesh-link.mjs --selftest` (17/17), `pq-posture.mjs` (42/42).
+- **Docs.** New `docs/secmesh-trihybrid.md` (exact combiner, parameters, security
+  rationale vs X25519MLKEM768, sizes, measured timings); updated
+  `docs/secmesh-pq-posture.md`, `README.md`, `app/pitchdeck.html`,
+  `app/readme.html`, and the architecture paper source (PDF not rebuilt).
+
+### Performance / UI
+
+- **120 fps pass.** Main UI loops (`app/index.html`, `app/exp-app.mjs` and the
+  served `app/exp-app.js`, `app/crosslab/physics_simulator.html`,
+  `app/crosslab/security_defender.html`) use rAF delta-time motion, cached DOM
+  nodes and viewport reads, fewer per-frame allocations, and an adaptive pixel
+  ratio that steps down when frames run past the ~8.3 ms 120 Hz budget.
+  `node-tests/exp-app.mjs` mirror synced.
+
+### Measured
+
+- Loopback handshake + key confirmation: **78–136 ms** (avg ~100 ms) for ~63.0 KB
+  total wire traffic (JSON+base64 framing). FrodoKEM-1344-SHAKE: ~48 ms keygen,
+  ~42 ms encaps, ~46 ms decaps on Node v24.22.1.
+
 ## STABLE 2026-11-30
 
 `releases/aarkanum-STABLE-20261130.tar.gz` — 787 entries, ~8.5 MB. Self-check

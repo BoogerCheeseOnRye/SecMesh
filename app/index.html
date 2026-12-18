@@ -896,8 +896,9 @@ let autoSpin = true, spinEnabled = true, idle = 0;
 let vel = { az: 0, el: 0 };
 let interact = false;
 
-function updateCamera(){
-  const k = 1 - Math.pow(0.001, 1 / 60);
+function updateCamera(dt){
+  // dt in seconds: same convergence at 60 / 120 / 144 Hz
+  const k = 1 - Math.pow(0.001, dt);
   camCur.az += (cam.az - camCur.az) * k;
   camCur.el += (cam.el - camCur.el) * k;
   camCur.dist += (cam.dist - camCur.dist) * k;
@@ -1129,29 +1130,36 @@ function tickNodes(time){
   }
 }
 
-let _lastF = performance.now(), _slow = 0;
-function qualityThrottle(){
-  const now = performance.now();
-  const dt = now - _lastF; _lastF = now;
+let _slow = 0;
+// Adaptive resolution aimed at a 120 Hz frame budget (8.3 ms). A sustained
+// frame time over ~10.5 ms means we are missing the 120 fps window; step the
+// pixel ratio down instead of letting the whole scene wobble.
+function qualityThrottle(dtMs){
   const pr = renderer.getPixelRatio();
-  if (dt > 62 && pr > 1){
+  if (dtMs > 10.5 && pr > 1){
     _slow++;
-    if (_slow >= 30){
-      const np = Math.max(1, pr - 0.35);
+    if (_slow >= 45){
+      const np = Math.max(1, pr - 0.25);
       renderer.setPixelRatio(np);
       composer.setPixelRatio(np);
       composer.setSize(window.innerWidth, window.innerHeight);
       _slow = 0;
     }
-  } else if (dt < 26 || pr <= 1){
-    _slow = 0;
+  } else if (dtMs < 7.5){
+    _slow = Math.max(0, _slow - 1);
   }
 }
-function loop(){
+let _lastFrame = 0;
+function loop(now){
+  if (typeof now !== 'number') now = performance.now();
   const t = clock.getElapsedTime();
   const time = t;
+  const rawDt = _lastFrame ? (now - _lastFrame) / 1000 : 1 / 60;
+  _lastFrame = now;
+  const dt = Math.min(0.1, Math.max(1 / 240, rawDt));
+  const rate = dt * 60;                       // 60 Hz-frame equivalent for tuned constants
 
-  qualityThrottle();
+  qualityThrottle(rawDt * 1000);
 
   dome.mat.uniforms.uTime.value = time;
   stars.mat.uniforms.uTime.value = time;
@@ -1162,11 +1170,11 @@ function loop(){
 
   tickNodes(time);
 
-  if (spinEnabled && !interact) cam.az += 0.00055;
+  if (spinEnabled && !interact) cam.az += 0.00055 * rate;
   if (!interact){
-    cam.az += vel.az;
-    cam.el += vel.el;
-    const damp = Math.pow(0.02, 1 / 60);
+    cam.az += vel.az * rate;
+    cam.el += vel.el * rate;
+    const damp = Math.pow(0.02, dt);
     vel.az *= damp;
     vel.el *= damp;
   }
@@ -1178,7 +1186,7 @@ function loop(){
 
   rings.rotation.y = time * 0.02;
 
-  updateCamera();
+  updateCamera(dt);
   dome.mesh.position.copy(camera.position);
   composer.render();
   requestAnimationFrame(loop);

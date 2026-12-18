@@ -10,7 +10,10 @@ tectonic secmesh-architecture.tex        # → secmesh-architecture.pdf
 # or: pdflatex secmesh-architecture.tex && pdflatex secmesh-architecture.tex
 ```
 
-The built PDF is committed alongside the source.
+The built PDF is committed alongside the source. Note: the PDF is from
+2026-11-30 and was **not rebuilt** after the 2026-12-18 SecMesh-TriHybrid-v2
+text update (no TeX tool was available in that workspace); rebuild it with the
+command above.
 
 ## What it covers
 
@@ -21,9 +24,10 @@ The architecture **as implemented**, not as proposed:
   sandbox peers from colliding;
 - the threat model, including the adversary the design now explicitly answers
   (lattice collapse) and the ones it still does not;
-- the sealed link protocol in full: four flights, transcript hashes, the
-  X25519 ⊕ ML-KEM-768 key schedule, AEAD framing with a strict counter, pinning
-  and the downgrade rule — with the security argument and its limits;
+- the sealed link protocol in full: transcript hashes, the fixed
+  SecMesh-TriHybrid-v2 key schedule (X448 ⊕ ML-KEM-1024 ⊕ FrodoKEM-1344-SHAKE
+  via SHAKE256 + HKDF-SHA3-512), AEAD framing with a strict counter, pinning and
+  the fail-closed no-fallback rule — with the security argument and its limits;
 - the finite-key gate ℓ = n(H_min(S_LB) − h(Q)) − √(2n ln(1/ε_s))/ln 2 − log₂(3/ε)
   and why the QBER lane is load-bearing;
 - the defense field's five-constant tuning surface (measurements live in
@@ -44,8 +48,9 @@ node node-tests/mesh-link.mjs --selftest
 node node-tests/pq-posture.mjs
 ```
 
-`selfcheck` is 23/23 green. The one long-standing red was a fixture bug in
-`agent-pen`: the bench ran a single peer while `seedRound` correctly refuses to
-pair fewer than two. The assertion now requires that documented 409 refusal and
-adds separate unsigned/forged seed checks, so the signed-control path is tested
-for the right property (54/54 invariants).
+`selfcheck` runs 25 probes (including `frodo1344-kat` and `hybrid-suite`) and
+`mesh-link --selftest` reports 17/17. The one long-standing red was a fixture bug
+in `agent-pen`: the bench ran a single peer while `seedRound` correctly refuses
+to pair fewer than two. The assertion now requires that documented 409 refusal
+and adds separate unsigned/forged seed checks, so the signed-control path is
+tested for the right property (54/54 invariants).

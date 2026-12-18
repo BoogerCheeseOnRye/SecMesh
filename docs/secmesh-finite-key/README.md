@@ -39,6 +39,6 @@ The `.esk` module in `node-tests/eshkol/` implements the min-entropy form, and
   `chshLowerConfidence`, `keyQBER`, `finiteKeyBits`, `numericalOracle`,
   `linkCert`, and the mesh `gate()`.
 - `../../node-tests/qkd-selfcheck.mjs` — gate self-test (honest KEY, classical /
-  aligned / parked Eve all ABORT). Part of `../../selfcheck.mjs` (23/23 suites).
+  aligned / parked Eve all ABORT). Part of `../../selfcheck.mjs` (25/25 suites).
 - `../../node-tests/eshkol-ad.mjs` — cross-checks the vendored Eshkol AD modules
   against closed forms and against this gate's entropy bound.

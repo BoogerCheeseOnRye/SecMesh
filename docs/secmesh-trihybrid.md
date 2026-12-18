@@ -1,0 +1,208 @@
+# SecMesh-TriHybrid-v2 — sealed-link key agreement design
+
+Status: 2026-12-18. This document specifies the key-agreement and combiner used by
+`node-tests/mesh-link.mjs` (protocol v2). It replaces the earlier
+X25519 ⊕ ML-KEM-768 / HKDF-SHA256 link. Parameters are fixed; there is no
+negotiation, no fallback lane and no "flexible" parameter mode.
+
+## 1. Why this is deliberately not X25519MLKEM768
+
+X25519MLKEM768 is the current internet default (TLS hybrid group). SecMesh keeps
+it only where the local OpenSSL TLS stack exposes it (`node-tests/tls-hybrid.mjs`
+is the transport-floor gate). The fabric's own sealed links deliberately go
+further:
+
+| Property | X25519 ⊕ ML-KEM-768 | SecMesh-TriHybrid-v2 |
+|---|---|---|
+| Classical component | X25519 (~128-bit, Curve25519) | **X448** (Curve448, ~224-bit, rigid constants, constant-time) |
+| PQ component | ML-KEM-768 (NIST Category 3) | **ML-KEM-1024** (NIST Category 5, highest FIPS 203 set) |
+| Assumption families | 2 (one ECC, one structured module-LWE) | **3** (ECC + structured module-LWE + unstructured LWE) |
+| Cyclotomic dependency | Key survives only if X25519 survives | Key survives if **any one** of the three survives; breaking structured module lattices alone leaves X448 and FrodoKEM-1344 |
+| Combiner / KDF | `X25519MLKEM768` draft KDF (HKDF-SHA256) | **SHAKE256** over labelled, length-prefixed secrets + **HKDF-SHA3-512** with transcript salt and directional info |
+| Downgrade behaviour | Group negotiation can fall back to X25519 alone | **Fail closed**: missing X448 or ML-KEM-1024 → `SUITE_UNAVAILABLE`; old suite/version → `SUITE_MISMATCH` / `BAD_HELLO` |
+
+The stance is the same instinct as choosing secp256k1 over a committee curve:
+prefer a rigid, transparently parameterized primitive with a high concrete
+margin over the lowest common denominator, and do not let interoperability
+defaults set the security floor.
+
+## 2. Primitives (all mandatory, fixed parameters)
+
+### 2.1 X448 — classical component
+
+- Curve448 (RFC 7748), ephemeral per handshake, 56-byte shared secret.
+- ~224-bit classical security; rigid curve constants (no unexplained seeds,
+  no parameter committee); designed for constant-time implementation; native
+  OpenSSL via `node:crypto` (`x448`).
+- No X25519 and no NIST P-curve anywhere in the link suite.
+
+### 2.2 ML-KEM-1024 — standardized post-quantum component
+
+- FIPS 203, NIST Category 5; native OpenSSL via `node:crypto` (`ml-kem-1024`).
+- 32-byte shared secret; 1568-byte ciphertext; 1568-byte raw public key
+  (1590-byte SPKI DER on the wire).
+- **ML-KEM-768 is not present in the suite and is not an allowed fallback.**
+  After the November 2026 Anthropic lattice results on module lattices over
+  power-of-two cyclotomic rings, the highest standardized parameter set is the
+  only defensible choice. There is no `--allow-pq` / `--require-pq` switch and
+  no classical-only lane.
+
+### 2.3 FrodoKEM-1344-SHAKE — unstructured-lattice hedge (third family)
+
+- ISO/IEC 18033-2:2006/Amd 2:2026 Clause 14, salted FrodoKEM-1344-SHAKE
+  (implemented in `node-tests/frodo1344.mjs`).
+- Plain unstructured LWE over `Z_q` with `q = 2^16`, `n = 1344`, `nbar = mbar = 8`,
+  `B = 4`, `sigma = 2.8`: a fresh random `n × n` matrix `A` expanded from a
+  public 16-byte seed via SHAKE128, **no cyclotomic ring, no NTT, no module
+  structure**. Improvements aimed at structured module lattices over
+  `Z_q[X]/(X^256+1)` do not carry over.
+- Salted Fujisaki-Okamoto transform (64-byte salt, 64-byte `seedSE`) with
+  implicit rejection. 32-byte shared secret; 21520-byte public key;
+  21696-byte ciphertext; 43088-byte secret key (ephemeral, never leaves RAM).
+- Pure JavaScript (Node has no native FrodoKEM). Verified byte-for-byte against
+  the FrodoKEM team's reference KAT count 0 (`node-tests/frodo1344-kat.mjs`).
+
+## 3. Handshake and transcript
+
+Protocol v2 carries three public components in the initiator flight:
+
+```
+A -> B: hello = { v: 2, suite: "SecMesh-TriHybrid-v2", name, role: "A", id,
+                  eph (X448 SPKI DER), mlkem (ML-KEM-1024 SPKI DER),
+                  frodo (FrodoKEM-1344 pk), nonce }, sig
+B -> A: b     = { v: 2, suite: "SecMesh-TriHybrid-v2", name, role: "B", id,
+                  eph (X448 SPKI DER), mlkemct (1568 B), frodoct (21696 B),
+                  nonce }, sig
+```
+
+- `h1 = SHAKE256(32, "SecMesh-TriHybrid-v2|hello" || canon(hello))`
+- `h2 = SHAKE256(64, "SecMesh-TriHybrid-v2|transcript" || h1 || canon(b))`
+- Both `h1` and `h2` are hashed with explicit domain labels and length-prefixed
+  parts (`labeledHash` in `hybrid-suite.mjs`). `sig` is Ed25519 over the hash.
+- Every field length is checked exactly (X448 SPKI 68 B, ML-KEM-1024 SPKI
+  1590 B, Frodo pk 21520 B, ML-KEM ct 1568 B, Frodo ct 21696 B); non-canonical
+  base64 and malformed JSON are rejected.
+- A responder that strips any of the three components is rejected before any
+  key is derived. A legacy v1 or X25519MLKEM768 hello is rejected.
+- Key confirmation runs inside the sealed channel (AEAD-encrypted, pinned
+  fingerprint).
+
+## 4. The combiner — exact specification
+
+Let `lp(label, value) = u8(len(label)) || label || u32be(len(value)) || value`.
+String literals are ASCII/UTF-8 bytes.
+
+```
+COMBINER_IKM_LABEL = "SecMesh-TriHybrid-v2|combiner-ikm|"
+
+IKM = SHAKE256(
+    COMBINER_IKM_LABEL                     ||
+    lp("X448",           ss_x448)          ||   // 56 bytes
+    lp("MLKEM1024",      ss_mlkem)         ||   // 32 bytes
+    lp("FRODO1344SHAKE", ss_frodo)         ||   // 32 bytes
+    lp("TRANSCRIPT",     h2),                     // 64 bytes
+    64 bytes)
+
+key_A2B = HKDF-SHA3-512(ikm = IKM, salt = h2,
+            info = "SecMesh-TriHybrid-v2|traffic|A->B", L = 32)
+key_B2A = HKDF-SHA3-512(ikm = IKM, salt = h2,
+            info = "SecMesh-TriHybrid-v2|traffic|B->A", L = 32)
+```
+
+- **Shared-secret inputs:** `ss_x448` is the X448 output; `ss_mlkem` is the
+  ML-KEM-1024 shared secret (32 B); `ss_frodo` is the FrodoKEM-1344-SHAKE shared
+  secret (32 B). Each is length-prefixed and labelled, so equal-length secrets
+  cannot be swapped or concatenated ambiguously.
+- **Transcript binding:** `h2` is included in the SHAKE256 input *and* used as the
+  HKDF salt, so a handshake transcript cannot be spliced or replayed into another
+  session.
+- **Domain separation:** a suite-specific prefix separates this combiner from
+  every other protocol that might hash the same secrets; distinct HKDF `info`
+  strings separate A→B from B→A traffic keys.
+- **Key schedule:** SHAKE256 is the robust extraction step (random-oracle /
+  dual-PRF); HKDF-SHA3-512 expands with the transcript as salt. Both are
+  standardized, non-NIST-curve / post-quantum-friendly symmetric constructions.
+- **Zeroization:** the three shared secrets and the 64-byte IKM are zeroed after
+  derivation; the ephemeral FrodoKEM secret key is zeroed after decapsulation.
+
+## 5. Security claims
+
+- **Classical floor:** X448, ~224-bit classical security. (X25519's ~128-bit
+  floor is not accepted.)
+- **Post-quantum:** ML-KEM-1024, NIST Category 5 (highest standardized set), plus
+  an independent Category-5-unstructured-LWE hedge (FrodoKEM-1344-SHAKE).
+- **Hybrid / multi-hybrid guarantee:** the traffic keys remain secure if **any
+  one** of X448, ML-KEM-1024, or FrodoKEM-1344-SHAKE holds. Equivalently, an
+  attacker must break **all three** components (in particular, breaking at least
+  two of the three is never sufficient) to recover the session key. A break of
+  structured module lattices alone leaves X448 and FrodoKEM; a break of X448
+  alone leaves two independent post-quantum assumptions; a break of unstructured
+  LWE alone leaves ML-KEM-1024 and X448.
+- **Forward secrecy:** all three key-agreement secrets are ephemeral per link.
+- **Downgrade resistance:** fixed suite/version check; no negotiation; no
+  classical-only or ML-KEM-768 lane exists. Missing primitives fail closed.
+- **Identity:** Ed25519 over the transcript hash, pinned by fingerprint (TOFU or
+  out-of-band). Identity is still classical — see limits.
+- **Transport:** ChaCha20-Poly1305, 64-bit counter nonce, `v2|frame|seq` AAD,
+  strict next-counter (replay/reorder/tamper close the link).
+
+## 6. Sizes
+
+| Item | Bytes |
+|---|---:|
+| X448 public SPKI DER / shared secret | 68 / 56 |
+| ML-KEM-1024 public SPKI DER / ciphertext / shared secret | 1590 / 1568 / 32 |
+| FrodoKEM-1344-SHAKE public key / ciphertext / secret key / shared secret | 21520 / 21696 / 43088 / 32 |
+| Handshake flight A→B (measured, JSON+base64 frames) | ~31.4 KB |
+| Handshake flight B→A (measured, JSON+base64 frames) | ~31.6 KB |
+| Total handshake wire traffic (measured) | ~63.0 KB |
+| Traffic key / AEAD key | 32 bytes each direction |
+| Per-frame overhead | 4-byte length + 16-byte Poly1305 tag |
+
+FrodoKEM dominates the handshake size (~60 KB of the 63 KB total). It is paid
+once per link; data frames are not enlarged. HANDSHAKE_MAX is 64 KiB per frame,
+so each flight fits with ~2 KB headroom.
+
+## 7. Performance (measured in this workspace)
+
+Node v24.22.1, OpenSSL-native X448/ML-KEM-1024, pure-JS FrodoKEM-1344-SHAKE:
+
+| Operation | Measured |
+|---|---:|
+| FrodoKEM-1344-SHAKE keypair | ~48 ms |
+| FrodoKEM-1344-SHAKE encapsulate | ~42 ms |
+| FrodoKEM-1344-SHAKE decapsulate | ~46 ms |
+| Full loopback handshake + key confirmation (5 runs) | 78–136 ms, avg ~100 ms |
+
+The JS matrix multiplications are schoolbook mod-2^16 loops (~14.4 M multiply-
+adds per Frodo operation). This is acceptable for link setup but not for a
+per-packet KEM; session keys are reused per frame counter as with any AEAD
+channel. If needed later, Frodo's matrix arithmetic is straightforward to
+WebAssembly-accelerate without changing the wire format or combiner.
+
+## 8. Constant-time and side-channel notes
+
+- X448 and ML-KEM-1024 run in OpenSSL's constant-time native implementations.
+- FrodoKEM code avoids secret-dependent branches and table indices:
+  - noise sampling is a branchless linear scan over the fixed 7-entry CDF;
+  - matrix multiplication always runs the full loop (no skipping secret zeros);
+  - decapsulation always re-encrypts and compares every byte, then selects
+    `k'` vs `s` with a branchless byte mask (implicit rejection, no early exit).
+- JavaScript JIT/GC cannot give hard constant-time guarantees. The pure-JS
+  FrodoKEM lane should be treated as side-channel-hardened by construction, not
+  formally verified. For a hostile local co-resident attacker, use a native
+  Frodo implementation or compile the same algorithm to Wasm with a
+  constant-time discipline.
+- The handshake is a bespoke protocol inside a demo bundle and has not had
+  external cryptographic review. Prefer WireGuard/Noise with the same primitive
+  suite for production; this repo documents the construction so it can be
+  reviewed.
+
+## 9. Verification commands
+
+```bash
+node node-tests/frodo1344-kat.mjs        # reference KAT count 0 + implicit rejection
+node node-tests/hybrid-suite.mjs --selftest  # primitives + combiner properties
+node node-tests/mesh-link.mjs --selftest     # 17/17: fixed suite, pins, replay/tamper, downgrade rejection
+node node-tests/pq-posture.mjs               # posture gate (no fallback, no HAWK, docs in sync)
+```

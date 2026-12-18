@@ -11,13 +11,15 @@
 \newcommand{\SecMesh}{\textsc{SecMesh}}
 \newcommand{\Esh}{\textsc{Eshkol}}
 \newcommand{\PQSI}{\textsc{SecMesh-PQSI}}
-\newcommand{\mlkem}{\textsc{ML-KEM-768}}
+\newcommand{\mlkem}{\textsc{ML-KEM-1024}}
+\newcommand{\frodo}{\textsc{FrodoKEM-1344-SHAKE}}
+\newcommand{\xdd}{\mathrm{X448}}
 \title{\SecMesh{}: A Self-Stabilizing Defense Field over\\
 Sealed Hybrid Links and a Finite-Key Entanglement Fabric}
 \author{Aarkanum Laboratories\\[2pt]
 \small BoogerCheeseOnRye \,$\cdot$\, ORCID
 \href{https://orcid.org/0009-0003-2158-8376}{0009-0003-2158-8376}}
-\date{30 November 2026}
+\date{18 December 2026}
 \begin{document}
 \maketitle
 
@@ -28,16 +30,19 @@ discussed separately: a self-stabilizing health field that replaces rules with
 proportional, local response; a simulated E91 entanglement fabric whose verdict
 is a finite-key stopping rule rather than a bare Bell threshold; and --- as of
 this revision --- a sealed transport that authenticates every fabric link with a
-pinned Ed25519 identity and agrees keys with an ephemeral $\mathrm{X25519}
-\oplus \mlkem{}$ hybrid. We describe the architecture as implemented, give the
-protocol and its security argument, and report the measurements the repository's
-own gates produce on a single host: six of six fabric links certify keys under
-the hybrid channel, a per-link test suite rejects pin mismatch, replay and
-tampering, and a posture gate holds the shipped claims to the code. We are
-equally explicit about what the system is not: the E91 layer is a simulator, the
-link layer is an unreviewed protocol implementing reviewed primitives, and the
-post-quantum half rests on a single lattice family that is currently the subject
-of unpublished cryptanalysis.
+pinned Ed25519 identity and agrees keys with an ephemeral $\xdd \oplus \mlkem{}
+\oplus \frodo{}$ triple hybrid: SHAKE256 over labelled, length-prefixed secrets
+and the transcript, then HKDF-SHA3-512 with directional info strings. The suite
+is fixed --- no negotiation, no fallback, no ML-KEM-768 or X25519 lane. We
+describe the architecture as implemented, give the protocol and its security
+argument, and report the measurements the repository's own gates produce on a
+single host: six of six fabric links certify keys under the sealed channel, a
+per-link test suite rejects pin mismatch, replay, tampering and downgrade, and a
+posture gate holds the shipped claims to the code. We are equally explicit about
+what the system is not: the E91 layer is a simulator, the link layer is an
+unreviewed protocol implementing reviewed primitives, and the post-quantum half
+rests on two independent assumption families (structured module-LWE and
+unstructured LWE).
 \end{abstract}
 
 \section{Introduction}
@@ -116,11 +121,11 @@ Network (Dolev--Yao) & Full control of packets on the path. Answered by the seal
 link: transcript-signed identity, AEAD frames with a strict counter, pinned
 fingerprints. \\
 Store-now, decrypt-later & Records handshakes today. Answered by the ephemeral
-hybrid: a future break of one family does not open a recorded session whose other
-half holds. \\
-Lattice collapse & Breaks the module-lattice family behind \mlkem{}. Answered
-structurally, not cryptographically: the other half of the hybrid, the reported
-lane, and the refusal to downgrade silently. \\
+triple hybrid: a future break of one family does not open a recorded session
+whose other two components hold. \\
+Lattice collapse & Breaks the structured module-lattice family behind \mlkem{}.
+Answered structurally, not cryptographically: \xdd{} and unstructured-LWE
+\frodo{} remain, plus the reported suite and the refusal to downgrade silently. \\
 Rogue local process & Reaches loopback ports. Answered by loopback-only control
 with a bearer token, \code{Origin} refusal, and signed mutations when a secret is
 configured. \\
@@ -140,17 +145,20 @@ that the E91 simulator is photonic device-independent QKD.
 \subsection{Handshake}
 
 Let $A$ be the dialler and $B$ the acceptor. Each holds a long-term Ed25519
-identity; ephemeral X25519 and, where the runtime provides FIPS 203, an ephemeral
-\mlkem{} key pair are generated per link. The transcript is hashed with SHA-256
-over a deterministic serialisation so both sides sign identical bytes.
+identity. Per link, $A$ generates an ephemeral X448 key pair, an ephemeral
+\mlkem{} key pair and an ephemeral \frodo{} key pair; $B$ generates an ephemeral
+X448 pair and encapsulates to both KEM public keys. All three components and the
+suite identifier \code{SecMesh-TriHybrid-v2} are mandatory. Transcripts are hashed
+with SHAKE256 over a deterministic labelled serialisation so both sides sign
+identical bytes.
 
 \begin{center}
 \begin{tabular}{@{}clll@{}}
 \toprule
 \# & Direction & Content & Bound by \\
 \midrule
-1 & $A\to B$ & $\{\text{name}_A, \mathrm{id}_A, e_A, \mathrm{kem}_A, n_A\}$, $\sigma_A$ & Ed25519 over $H_1$ \\
-2 & $B\to A$ & $\{\text{name}_B, \mathrm{id}_B, e_B, c, \textsc{pq}, n_B\}$, $\sigma_B$ & Ed25519 over $H_2$ \\
+1 & $A\to B$ & $\{\text{name}_A, \mathrm{id}_A, e_A, \mathrm{kem}_A, \mathrm{fro}_A, n_A\}$, $\sigma_A$ & Ed25519 over $H_1$ \\
+2 & $B\to A$ & $\{\text{name}_B, \mathrm{id}_B, e_B, c_{\text{kem}}, c_{\text{fro}}, n_B\}$, $\sigma_B$ & Ed25519 over $H_2$ \\
 3 & $A\to B$ & sealed confirmation of $\mathrm{fp}_A$ & AEAD, $k_{A\to B}$, seq 0 \\
 4 & $B\to A$ & sealed confirmation of $\mathrm{fp}_B$ & AEAD, $k_{B\to A}$, seq 0 \\
 \bottomrule
@@ -159,25 +167,28 @@ over a deterministic serialisation so both sides sign identical bytes.
 
 with
 \begin{align}
-H_1 &= \mathrm{SHA256}(\text{``secmesh-link-v1|hello|''} \,\|\, \mathrm{canon}(\text{flight }1)),\\
-H_2 &= \mathrm{SHA256}(\text{``secmesh-link-v1|transcript|''} \,\|\, H_1 \,\|\, \mathrm{canon}(\text{flight }2)),\\
-x   &= \mathrm{X25519}(a, e_B), \qquad k = \mathrm{Decaps}_{A}(c),\\
-\mathrm{IKM} &= x \,\|\, k, \qquad \mathrm{OKM} = \mathrm{HKDF\text{-}SHA256}(\mathrm{IKM},\, H_2,\, \text{``secmesh-link-v1 keys''},\, 64),\\
-k_{A\to B} &= \mathrm{OKM}[0\!:\!32], \qquad k_{B\to A} = \mathrm{OKM}[32\!:\!64].
+H_1 &= \mathrm{SHAKE256}_{32}(\text{``SecMesh-TriHybrid-v2|hello''} \,\|\, \mathrm{canon}(\text{flight }1)),\\
+H_2 &= \mathrm{SHAKE256}_{64}(\text{``SecMesh-TriHybrid-v2|transcript''} \,\|\, H_1 \,\|\, \mathrm{canon}(\text{flight }2)),\\
+x   &= \xdd(a, e_B), \quad k = \mathrm{Decaps}_{A}(c_{\text{kem}}), \quad s = \mathrm{Decaps}_{A}(c_{\text{fro}}),\\
+\mathrm{IKM} &= \mathrm{SHAKE256}_{64}(\text{``SecMesh-TriHybrid-v2|combiner-ikm|''} \,\|
+  \mathrm{lp}(\text{X448},x) \,\|\, \mathrm{lp}(\text{MLKEM1024},k) \,\|\, \mathrm{lp}(\text{FRODO1344SHAKE},s) \,\|\, \mathrm{lp}(\text{TRANSCRIPT},H_2)),\\
+k_{A\to B} &= \mathrm{HKDF\text{-}SHA3\text{-}512}(\mathrm{IKM},\, H_2,\, \text{``SecMesh-TriHybrid-v2|traffic|A->B''},\, 32),\\
+k_{B\to A} &= \mathrm{HKDF\text{-}SHA3\text{-}512}(\mathrm{IKM},\, H_2,\, \text{``SecMesh-TriHybrid-v2|traffic|B->A''},\, 32),
 \end{align}
+where $\mathrm{lp}(\ell,v) = \mathrm{u8}(|\ell|) \,\|\, \ell \,\|\, \mathrm{u32be}(|v|) \,\|\, v$.
 
-If the runtime has no \mlkem{}, $k$ is empty, flight 2 carries
-$\textsc{pq}=\textsc{false}$, and the link is reported as classical. If $A$
-offered \mlkem{} and $B$'s authenticated flight 2 says otherwise, $A$ aborts with
-\code{PQ\_DOWNGRADE}: an attacker cannot strip the post-quantum half without
-being detected, and a legitimate older node is joined only by explicit
-\code{--allow-pq 0} on both sides.
+There is no fallback. A peer that presents the old v1 suite or an
+\code{X25519MLKEM768} suite is rejected (\code{SUITE\_MISMATCH} / \code{BAD\_HELLO}),
+a hello missing any component or carrying a wrong-size key is rejected before
+keys are derived, and a runtime without X448 or \mlkem{} fails closed with
+\code{SUITE\_UNAVAILABLE}. The legacy \code{allowPq} / \code{requirePq} options
+no longer exist.
 
 \subsection{Framing}
 
 A frame is $\mathrm{u32be}(\ell) \,\|\, \mathrm{AEAD}_{k}(\mathrm{pt}) \,\|\, \tau$
 with ChaCha20-Poly1305, a 96-bit nonce $\mathrm{0^{32}} \,\|\, \mathrm{seq}_{64}$
-and associated data \code{"secmesh-link-v1|seq"}. The receiver accepts only the
+and associated data \code{"SecMesh-TriHybrid-v2|frame|seq"}. The receiver accepts only the
 exact next sequence number; a gap, a duplicate or a failed tag closes the link
 and destroys the socket. Frames are capped at 8\,MiB because the fabric's Bell
 test exchanges its sacrificed outcome lists as bulk payloads; the handshake
@@ -193,10 +204,10 @@ re-pinned; trust-on-first-use is documented as the weak case it is.
 \subsection{What the channel does and does not give}
 
 \begin{sloppypar}
-\emph{Gives:} mutual authentication of pinned identities; key secrecy under the
-survivor of $\{\mathrm{X25519}, \mlkem{}\}$; per-link forward secrecy from
-ephemeral keys; integrity and strict ordering of every fabric message;
-per-direction keys from one transcript.
+\emph{Gives:} mutual authentication of pinned identities; key secrecy under any
+one survivor of $\{\xdd, \mlkem{}, \frodo{}\}$ (an attacker must break all three);
+per-link forward secrecy from ephemeral keys; integrity and strict ordering of
+every fabric message; per-direction keys from one transcript.
 \end{sloppypar}
 
 \emph{Does not give:} post-quantum \emph{identity} (Ed25519 is classical); a
@@ -280,15 +291,19 @@ $\varepsilon=10^{-6}$ over repeat runs (the fabric is unseeded, so the draw
 moves); classical Eve $\bar S \approx 0.55$ \textsc{abort}; aligned Eve at
 $p=0.2$ is Bell-blind ($S \approx 2.84$) but carries QBER $\approx 20\%$ and
 certifies $0$ bits. \\
-\code{mesh-link --selftest} & 13/13: hybrid handshake, bilateral pin mismatch,
-replayed frame, tampered frame, no plaintext on the wire, classical lane reports
-\code{pq=false}, \code{requirePq} refusal, TOFU mismatch. \\
-\code{pq-posture} & 25/25: live lane matches runtime capability; fabric defaults
-to sealed; no HAWK in shipped code; claims and docs in sync. \\
+\code{frodo1344-kat} & 6/6: reference KAT count 0 byte-for-byte (pk/sk/ct/ss)
+and implicit rejection equals $\mathrm{SHAKE256}(c \,\|\, s)$. \\
+\code{hybrid-suite} & 19/19: X448 + \mlkem{} + \frodo{} wrappers, combiner
+determinism, component/transcript sensitivity, label separation. \\
+\code{mesh-link --selftest} & 17/17: fixed tri-hybrid handshake, bilateral pin
+mismatch, replayed frame, tampered frame, no plaintext on the wire, inert legacy
+options, v1 / old-suite / 2-of-3 hello rejection, TOFU mismatch. \\
+\code{pq-posture} & 42/42: live suite metadata; fabric defaults to sealed; legacy
+lanes and HAWK banned from shipped code; claims and docs in sync. \\
 \code{eshkol-ad} & 24/24: every derivative printed by the five vendored
 \code{.esk} modules matches an independent closed form or finite difference; the
 module's min-entropy bound and the gate's agree to $1.1\times10^{-16}$. \\
-\code{selfcheck} & 23/23 probes green (\code{agent-pen}: 54/54 invariants). \\
+\code{selfcheck} & 25 probes, all green (\code{agent-pen}: 54/54 invariants). \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -346,17 +361,21 @@ size~\cite{anthropic_hawk}, motivate reporting a lane instead of a label.
         with an adversary that applies load rather than learning. They establish
         effect size, not fleet reliability.
   \item \textbf{Post-quantum assurance is conditional.} With no practical attack
-        on deployed \mlkem{}, the honest statement is: hybrid today, one
-        assumption family, and a lane you can see.
+        on deployed \mlkem{}, the honest statement is: triple hybrid today
+        (\xdd{} + \mlkem{} + unstructured-LWE \frodo{}), fixed suite, no fallback,
+        and a suite identifier you can see. The pure-JS Frodo lane is
+        side-channel-hardened by construction but not formally constant-time.
 \end{itemize}
 
 \section{Reproducibility}
 
 \begin{verbatim}
-node selfcheck.mjs                                  # 23 probes
+node selfcheck.mjs                                  # 25 probes
 node node-tests/qkd-selfcheck.mjs                   # fabric + finite-key gate
 node node-tests/eshkol-ad.mjs                       # .esk AD vs closed forms
-node node-tests/mesh-link.mjs --selftest            # 13/13 link properties
+node node-tests/frodo1344-kat.mjs                   # FrodoKEM-1344 KAT count 0
+node node-tests/hybrid-suite.mjs --selftest         # 19/19 primitives + combiner
+node node-tests/mesh-link.mjs --selftest            # 17/17 link properties
 node node-tests/pq-posture.mjs                      # posture + claims
 SECMESH_LINK_DIR=/tmp/links node-tests/qkd-selfcheck.mjs
 \end{verbatim}

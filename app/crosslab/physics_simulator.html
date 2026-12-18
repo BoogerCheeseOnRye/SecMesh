@@ -2155,7 +2155,8 @@ renderer.domElement.addEventListener('pointerup', (e) => {
 });
 
 // ─── MAIN LOOP ──────────────────────────────────────────────────────────
-let frameCount = 0, lastFps = 0;
+let frameCount = 0, lastFps = 0, lastPctIdx = -1;
+function setTxt(node, s){ if (node && node.textContent !== s) node.textContent = s; }
 
 function animate(time) {
   requestAnimationFrame(animate);
@@ -2169,8 +2170,9 @@ function animate(time) {
     needsResizeFlag.value = false;
   }
 
-  const dt = prevT ? time - prevT : 0;
+  const dt = prevT ? Math.min(50, Math.max(0, time - prevT)) : 0;
   prevT = time;
+  const rate = dt / 16.6667;          // 60 Hz-frame equivalent → same motion at 120/144 Hz
 
   const dist = camera.position.length();
   let bestIdx = 0, bestD = Infinity;
@@ -2186,14 +2188,14 @@ function animate(time) {
   // can compose the plate first; the base rate is deliberately slow.
   if (running) {
     runMs += dt;
-    simAcc += CFG.runSpeed;
+    simAcc += CFG.runSpeed * rate;
     let guard = 8;
     while (simAcc >= 1 && guard-- > 0) { sim.update(curScaleIdx); simAcc -= 1; simStepCount++; recordHistory(); refreshStepCount(); }
   }
 
   updateGrid(curScale, CFG.showGrid);
   r3d.update(curScaleIdx, SCALE_LEVELS[curScaleIdx]);
-  if (CFG.autoRotate) stars.rotation.y += 0.0003;
+  if (CFG.autoRotate) stars.rotation.y += 0.0003 * rate;
   controls.update();
 
   trackDraw();
@@ -2202,18 +2204,21 @@ function animate(time) {
   renderer.render(scene, camera);
 
   frameCount++;
-  if (time - lastFps > 1000) { fpsNav = frameCount; uiFps.textContent = frameCount; frameCount = 0; lastFps = time; }
-  uiScaleName.textContent = SCALE_LEVELS[curScaleIdx].name;
-  uiScaleVal.textContent = curScale.toExponential(2);
-  uiNodes.textContent = sim.nodeWeight.length;
-  uiAgents.textContent = sim.agents.length;
+  if (time - lastFps > 1000) { fpsNav = frameCount; setTxt(uiFps, String(frameCount)); frameCount = 0; lastFps = time; }
+  setTxt(uiScaleName, SCALE_LEVELS[curScaleIdx].name);
+  setTxt(uiScaleVal, curScale.toExponential(2));
+  setTxt(uiNodes, String(sim.nodeWeight.length));
+  setTxt(uiAgents, String(sim.agents.length));
   let tc = 0; for (const c of sim.connections) tc += c.length;
-  uiConns.textContent = tc;
-  uiEnergy.textContent = sim.totalEnergy.toFixed(2);
-  uiEntropy.textContent = sim.entropy.toFixed(3);
-  const pct = curScaleIdx / (SCALE_LEVELS.length - 1);
-  scaleFill.style.height = `${pct * 100}%`;
-  scaleDot.style.bottom = `${pct * 100}%`;
+  setTxt(uiConns, String(tc));
+  setTxt(uiEnergy, sim.totalEnergy.toFixed(2));
+  setTxt(uiEntropy, sim.entropy.toFixed(3));
+  if (curScaleIdx !== lastPctIdx){
+    lastPctIdx = curScaleIdx;
+    const pct = curScaleIdx / (SCALE_LEVELS.length - 1);
+    scaleFill.style.height = `${pct * 100}%`;
+    scaleDot.style.bottom = `${pct * 100}%`;
+  }
 }
 animate(0);
 
