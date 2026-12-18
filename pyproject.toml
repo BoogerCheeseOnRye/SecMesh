@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "SecMesh post-quantum security UI and defense console (offline web bundle + launcher)"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "BoogerCheeseOnRye" }]
 keywords = ["post-quantum", "cryptography", "x448", "ml-kem-1024", "frodokem", "security", "mesh"]
 classifiers = [

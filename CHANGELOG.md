@@ -58,9 +58,10 @@ verified snapshot of it, not a separate code line.
 ### Python package (unpublished)
 
 - **PyPI metadata** — `pyproject.toml` with setuptools, `secmesh` 0.1.0
-  (distribution name confirmed; PyPI name was free), Python ≥ 3.10, no runtime dependencies, and
-  the `secmesh` console script. The wheel and sdist bundle the offline `app/`
-  tree under `secmesh/app` without a second copy in the repo.
+  (distribution name confirmed; PyPI name was free), Python ≥ 3.10, no runtime
+  dependencies, MIT license (`LICENSE`, SPDX metadata), and the `secmesh`
+  console script. The wheel and sdist bundle the offline `app/` tree under
+  `secmesh/app` without a second copy in the repo.
 - **Python launcher** — `secmesh/cli.py` provides `secmesh serve` (stdlib
   threaded static server for the bundled app) and `secmesh selftest` (bundle
   files and TriHybrid-v2 markers). No Node dependency for viewing the app.
