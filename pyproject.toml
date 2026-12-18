@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "secmesh"
+version = "0.1.0"
+description = "SecMesh post-quantum security UI and defense console (offline web bundle + launcher)"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "BoogerCheeseOnRye" }]
+keywords = ["post-quantum", "cryptography", "x448", "ml-kem-1024", "frodokem", "security", "mesh"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: System Administrators",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: Security :: Cryptography",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["build>=1.2", "twine>=5.0"]
+
+[project.scripts]
+secmesh = "secmesh.cli:main"
+
+[project.urls]
+Homepage = "https://boogercheeseonrye.github.io/SecMesh/"
+Repository = "https://github.com/BoogerCheeseOnRye/SecMesh"
+Documentation = "https://github.com/BoogerCheeseOnRye/SecMesh/blob/main/docs/secmesh-trihybrid.md"
+Changelog = "https://github.com/BoogerCheeseOnRye/SecMesh/blob/main/CHANGELOG.md"
+
+[tool.setuptools]
+packages = ["secmesh", "secmesh.app"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+secmesh = "secmesh"
+"secmesh.app" = "app"
+
+[tool.setuptools.package-data]
+"secmesh.app" = ["**/*"]

@@ -1,0 +1,57 @@
+name: publish
+
+# Manual only. Two ways to authenticate, both handled by this file:
+#
+#   1. API token (no PyPI publisher matching needed). Create a token at
+#      https://pypi.org/manage/account/token/ with the "Entire account"
+#      scope, then add it in the repository under Settings -> Secrets and
+#      variables -> Actions as PYPI_API_TOKEN. The name must be exact.
+#   2. Trusted publisher (no secret). Add a pending publisher on PyPI:
+#      project secmesh, owner BoogerCheeseOnRye, repository SecMesh,
+#      workflow publish.yml, environment pypi. Used when the secret is empty.
+#
+# Confirm the package name in pyproject.toml before the first run.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the package
+        run: |
+          pip install build
+          python -m build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      # An empty secret falls back to trusted publishing.
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          attestations: false

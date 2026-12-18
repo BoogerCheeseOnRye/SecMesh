@@ -547,3 +547,35 @@ the 9→10→11→12-bit boundaries.
    (`python3 -m http.server 8080`, nginx, a static-hosting site) and browse.
 
 Requires Node ≥ 18 for `serve.js` and the UI probes; the sealed link suite (X448 + ML-KEM-1024 + SHAKE256/SHA3) needs Node ≥ 24 / OpenSSL 3.5 and fails closed otherwise. The web app itself is plain ES modules + three.js.
+
+## Python package (PyPI)
+
+Status: **not published yet.** The distribution name `secmesh` is provisional and
+must be confirmed before the first upload.
+
+The Python package bundles the offline web app and adds a stdlib-only launcher
+(it does not include the Node fabric, service manager or tray):
+
+```bash
+pip install secmesh        # provisional distribution name
+secmesh selftest           # check the bundled web app
+secmesh serve              # serve it at http://127.0.0.1:8080/
+```
+
+`secmesh serve` mirrors the static file part of `app/serve.js`. For the sealed
+fabric links, service manager and tray, use the Node bundle as above.
+
+`publish.yml` is manual. Raise `version` in `pyproject.toml` first, because PyPI
+refuses a version number twice. Then run the workflow by hand. It uploads with
+the repository secret `PYPI_API_TOKEN`; an empty secret falls back to a trusted
+publisher on PyPI (project `secmesh`, owner `BoogerCheeseOnRye`, repository
+`SecMesh`, workflow `publish.yml`, environment `pypi`).
+
+Build and check locally:
+
+```bash
+python -m pip install build twine
+python -m build
+python -m twine check dist/*
+python -m unittest discover -s tests -v
+```

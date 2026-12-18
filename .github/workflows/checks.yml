@@ -1,0 +1,55 @@
+name: checks
+
+# Pull requests and manual runs only. A push run would mail a failure for every
+# half-finished commit, and the branch is worked on directly.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Package tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build and check distributions
+        run: |
+          python -m pip install --upgrade build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: Install the wheel and run the CLI
+        run: |
+          python -m venv /tmp/secmesh-venv
+          /tmp/secmesh-venv/bin/python -m pip install dist/*.whl
+          cd /tmp
+          /tmp/secmesh-venv/bin/secmesh --version
+          /tmp/secmesh-venv/bin/secmesh selftest
+          /tmp/secmesh-venv/bin/python -m secmesh selftest
+
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Node self-check
+        run: node selfcheck.mjs

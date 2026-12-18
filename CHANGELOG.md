@@ -55,6 +55,21 @@ verified snapshot of it, not a separate code line.
   total wire traffic (JSON+base64 framing). FrodoKEM-1344-SHAKE: ~48 ms keygen,
   ~42 ms encaps, ~46 ms decaps on Node v24.22.1.
 
+### Python package (unpublished)
+
+- **PyPI metadata** — `pyproject.toml` with setuptools, `secmesh` 0.1.0
+  (distribution name provisional), Python ≥ 3.10, no runtime dependencies, and
+  the `secmesh` console script. The wheel and sdist bundle the offline `app/`
+  tree under `secmesh/app` without a second copy in the repo.
+- **Python launcher** — `secmesh/cli.py` provides `secmesh serve` (stdlib
+  threaded static server for the bundled app) and `secmesh selftest` (bundle
+  files and TriHybrid-v2 markers). No Node dependency for viewing the app.
+- **Build check and workflows** — `tests/test_secmesh.py` (stdlib unittest),
+  `.github/workflows/checks.yml` (Python 3.10/3.12 build + `twine check` +
+  wheel install/CLI check, plus Node 24 `selfcheck.mjs`), and
+  `.github/workflows/publish.yml` (manual build, `PYPI_API_TOKEN` or trusted
+  publishing). Nothing is uploaded to PyPI yet.
+
 ## STABLE 2026-11-30
 
 `releases/aarkanum-STABLE-20261130.tar.gz` — 787 entries, ~8.5 MB. Self-check

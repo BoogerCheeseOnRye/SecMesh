@@ -19,3 +19,12 @@ relink_supervisor_family.py
 
 # reference clones used during review (seccore, secmesh-pqsi) — never shipped
 .refs/
+
+# Python packaging artifacts
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
