@@ -550,14 +550,14 @@ Requires Node ≥ 18 for `serve.js` and the UI probes; the sealed link suite (X4
 
 ## Python package (PyPI)
 
-Status: **not published yet.** The distribution name `secmesh` is provisional and
-must be confirmed before the first upload.
+Status: **not published yet.** The distribution name is `secmesh` (confirmed
+2026-12-18; the PyPI name was free).
 
 The Python package bundles the offline web app and adds a stdlib-only launcher
 (it does not include the Node fabric, service manager or tray):
 
 ```bash
-pip install secmesh        # provisional distribution name
+pip install secmesh
 secmesh selftest           # check the bundled web app
 secmesh serve              # serve it at http://127.0.0.1:8080/
 ```

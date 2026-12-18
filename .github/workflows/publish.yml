@@ -10,7 +10,8 @@ name: publish
 #      project secmesh, owner BoogerCheeseOnRye, repository SecMesh,
 #      workflow publish.yml, environment pypi. Used when the secret is empty.
 #
-# Confirm the package name in pyproject.toml before the first run.
+# Package name: secmesh (confirmed 2026-12-18). Raise version in pyproject.toml
+# before a later release.
 
 on:
   workflow_dispatch:

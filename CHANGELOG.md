@@ -58,7 +58,7 @@ verified snapshot of it, not a separate code line.
 ### Python package (unpublished)
 
 - **PyPI metadata** — `pyproject.toml` with setuptools, `secmesh` 0.1.0
-  (distribution name provisional), Python ≥ 3.10, no runtime dependencies, and
+  (distribution name confirmed; PyPI name was free), Python ≥ 3.10, no runtime dependencies, and
   the `secmesh` console script. The wheel and sdist bundle the offline `app/`
   tree under `secmesh/app` without a second copy in the repo.
 - **Python launcher** — `secmesh/cli.py` provides `secmesh serve` (stdlib
