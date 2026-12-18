@@ -550,8 +550,8 @@ Requires Node ≥ 18 for `serve.js` and the UI probes; the sealed link suite (X4
 
 ## Python package (PyPI)
 
-Status: **not published yet.** The distribution name is `secmesh` (confirmed
-2026-12-18; the PyPI name was free).
+Published on PyPI as [`secmesh`](https://pypi.org/project/secmesh/) — version
+0.1.0 (MIT license).
 
 The Python package bundles the offline web app and adds a stdlib-only launcher
 (it does not include the Node fabric, service manager or tray):
