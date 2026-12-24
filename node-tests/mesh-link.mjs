@@ -444,8 +444,12 @@ function acceptPeerFp(peerFp, ownFp, expectedFp){
  *   A <-> B link-confirm (role + both fingerprints + h2 signed by Ed25519,
  *                         ML-DSA-87 and SLH-DSA-SHA2-256f)
  * No identity material or signature appears in the clear handshake flights. */
-async function confirm(link, identity, expectedFp, transcriptHash){
+async function confirm(link, identity, expectedFp, transcriptHash, expectedName){
   const role = link.meta.role;
+  // Pins are looked up by the name the dialler EXPECTED, never only by the
+  // name the peer claims in its clear hello: a rogue responder that calls
+  // itself something unpinned must not turn a pinned dial into TOFU.
+  const pinName = expectedName || link.meta.peerName;
   const peerRole = role === 'A' ? 'B' : 'A';
   const ownIdFrame = () => ({
     op: 'link-id', v: LINK_VERSION, suite: SUITE_ID, role,
@@ -460,10 +464,10 @@ async function confirm(link, identity, expectedFp, transcriptHash){
   if (role === 'B'){
     await link.send(ownIdFrame());
     peer = parseIdentityFrame(await link.recv(), 'A');
-    acceptPeerFp(peer.fp, identity.fp, resolveExpectedFp(expectedFp, link.meta.peerName));
+    acceptPeerFp(peer.fp, identity.fp, resolveExpectedFp(expectedFp, pinName));
   } else {
     peer = parseIdentityFrame(await link.recv(), 'B');
-    acceptPeerFp(peer.fp, identity.fp, resolveExpectedFp(expectedFp, link.meta.peerName));
+    acceptPeerFp(peer.fp, identity.fp, resolveExpectedFp(expectedFp, pinName));
     await link.send(ownIdFrame());
   }
   const ctx = { role, peerRole, transcriptHash, ownFp: identity.fp, peerFp: peer.fp };
@@ -502,7 +506,7 @@ const HANDSHAKE_TIMEOUT = 20000;
 
 /* Initiator (fabric role 'A'): offer ephemeral X448 + ML-KEM-1024 + FrodoKEM-1344
  * public keys, prove identity. No allowPq / requirePq options exist. */
-async function _handshakeInitiator(sock, { identity, name = 'node', expectedFp } = {}){
+async function _handshakeInitiator(sock, { identity, name = 'node', expectedFp, expectedName } = {}){
   if (!identity || !identity.ed25519Priv || !identity.mlDsaPriv || !identity.slhDsaPriv)
     throw new LinkError('NO_IDENTITY', 'handshake requires a hybrid Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f identity');
   requireSuite();
@@ -527,6 +531,8 @@ async function _handshakeInitiator(sock, { identity, name = 'node', expectedFp }
   const b = msg2.b;
   suiteCheck(b);
   if (b.role !== undefined && b.role !== 'B') throw new LinkError('BAD_HELLO', 'responder role malformed');
+  if (expectedName !== undefined && b.name !== expectedName)
+    throw new LinkError('PEER_NAME_MISMATCH', `responder name ${JSON.stringify(b.name)} != expected ${JSON.stringify(expectedName)}`);
 
   const h2 = labeledHash(64, TRANSCRIPT_DOMAIN_STR, h1, Buffer.from(canon(b), 'utf8'));
 
@@ -542,12 +548,12 @@ async function _handshakeInitiator(sock, { identity, name = 'node', expectedFp }
   const keys = finishKeys('A', { x448Secret, mlkemSecret, frodoSecret, transcript: h2 });
   const meta = deriveMeta('A', null, b.name || 'peer');
   const link = new SealedLink(sock, reader, { ...keys, meta });
-  return confirm(link, identity, expectedFp, h2);
+  return confirm(link, identity, expectedFp, h2, expectedName);
 }
 
 /* Responder (fabric role 'B'): verify the offer, encapsulate to both KEM public
  * keys, prove identity. */
-async function _handshakeResponder(sock, { identity, name = 'peer', expectedFp } = {}){
+async function _handshakeResponder(sock, { identity, name = 'peer', expectedFp, expectedName } = {}){
   if (!identity || !identity.ed25519Priv || !identity.mlDsaPriv || !identity.slhDsaPriv)
     throw new LinkError('NO_IDENTITY', 'handshake requires a hybrid Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f identity');
   requireSuite();
@@ -557,6 +563,8 @@ async function _handshakeResponder(sock, { identity, name = 'peer', expectedFp }
   const hello = msg1.hello;
   suiteCheck(hello);
   if (hello.role !== 'A') throw new LinkError('BAD_HELLO', 'initiator role malformed');
+  if (expectedName !== undefined && hello.name !== expectedName)
+    throw new LinkError('PEER_NAME_MISMATCH', `initiator name ${JSON.stringify(hello.name)} != expected ${JSON.stringify(expectedName)}`);
 
   const h1 = labeledHash(32, HELLO_DOMAIN, Buffer.from(canon(hello), 'utf8'));
 
@@ -583,7 +591,7 @@ async function _handshakeResponder(sock, { identity, name = 'peer', expectedFp }
   });
   const meta = deriveMeta('B', null, hello.name || 'peer');
   const link = new SealedLink(sock, reader, { ...keys, meta });
-  return confirm(link, identity, expectedFp, h2);
+  return confirm(link, identity, expectedFp, h2, expectedName);
 }
 
 /* Any handshake failure tears the socket down: a half-open link must never be
@@ -865,6 +873,28 @@ async function selftest(){
     (seenName === 'peer' && !ra.ok && ra.code === 'PIN_MISMATCH' && aWrites === 1)
       ? ok('pin resolver keyed by responder name: wrong resolved pin sends only the hello')
       : bad('pin resolver failed: ' + JSON.stringify({ seenName, ra, aWrites }));
+  }
+
+  // 8c. expected peer name: a rogue responder that claims another name is refused
+  // before the initiator reveals identity, and pins resolve by the EXPECTED name
+  {
+    const ida = loadIdentity({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'secmesh-link-')), name: 'a' });
+    const idb = loadIdentity({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'secmesh-link-')), name: 'b' });
+    const srv = net.createServer(); await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    const cA = net.connect(srv.address().port, '127.0.0.1');
+    const sockB = await new Promise(r => srv.once('connection', r));
+    let aWrites = 0, resolvedFor = null;
+    const ow = cA.write.bind(cA);
+    cA.write = (...args) => { aWrites++; return ow(...args); };
+    const pA = handshakeInitiator(cA, { identity: ida, name: 'a', expectedName: 'b', expectedFp: (n) => { resolvedFor = n; return '00'.repeat(32); } })
+      .then(() => ({ ok: true })).catch(e => ({ ok: false, code: e.code }));
+    const pB = handshakeResponder(sockB, { identity: idb }) // claims the default name 'peer', not 'b'
+      .then(() => ({ ok: true })).catch(e => ({ ok: false, code: e.code }));
+    const [ra] = await Promise.all([pA, pB]);
+    srv.close();
+    (resolvedFor === null && !ra.ok && ra.code === 'PEER_NAME_MISMATCH' && aWrites === 1)
+      ? ok('expected peer name: responder claiming another name rejected before identity reveal')
+      : bad('expected peer name test failed: ' + JSON.stringify({ resolvedFor, ra, aWrites }));
   }
 
   // 9. TOFU pins once, then refuses a changed key

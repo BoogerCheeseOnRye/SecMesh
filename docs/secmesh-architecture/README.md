@@ -50,7 +50,7 @@ node node-tests/pq-posture.mjs
 ```
 
 `selfcheck` runs 25 probes (including `frodo1344-kat` and `hybrid-suite`) and
-`mesh-link --selftest` reports 28/28 in link protocol v4. The one long-standing red was a fixture bug
+`mesh-link --selftest` reports 29/29 in link protocol v4 (`pq-posture` 55/55). The one long-standing red was a fixture bug
 in `agent-pen`: the bench ran a single peer while `seedRound` correctly refuses
 to pair fewer than two. The assertion now requires that documented 409 refusal
 and adds separate unsigned/forged seed checks, so the signed-control path is

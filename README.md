@@ -428,7 +428,7 @@ wiring (handlers, MRI maps, beam physics, feeder, deploy pipeline) with zero GUI
 | `tls-hybrid.mjs` | PQ-hybrid TLS gate: AEAD+PFS-only floor, TLSv1.2 downgrade rejection, X25519MLKEM768 hybrid loopback negotiable |
 | `frodo1344-kat.mjs` | **FrodoKEM-1344-SHAKE KAT**: official NIST AES-256 CTR_DRBG seeds → reference KAT counts 0–4 (pk/sk/ct/ss SHA-256 digests), 20 random key exchanges, 20 tampered ciphertexts, and implicit rejection equals SHAKE256(ct ‖ s) (28/28) |
 | `hybrid-suite.mjs` | **SecMesh-TriHybrid-v2**: X448 + ML-KEM-1024 + Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f + FrodoKEM-1344-SHAKE wrappers, SHAKE256 + HKDF-SHA3-512 combiner, domain separation, component sensitivity and size checks (22/22) |
-| `mesh-link.mjs` | **sealed fabric link (v4)**: ephemeral X448 ⊕ ML-KEM-1024 ⊕ FrodoKEM-1344-SHAKE key agreement (fixed suite, no fallback), hybrid **Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f** identity exchanged only inside the sealed channel (responder reveals first), proof bound to role + both fingerprints + full transcript `h2`, SHAKE256 + HKDF-SHA3-512 per-direction keys, ChaCha20-Poly1305 frames with a strict counter. 28/28: three-family identity, proof role/fingerprint/transcript binding, self-fingerprint reflection rejected (`SELF_LINK`), wrong pin (both sides), pin resolver keyed by peer name (used by `entangle-peer` so a pinned initiator checks before revealing), replayed frame, tampered frame, plaintext-on-wire, identities/signatures never in the clear, forged Ed25519/ML-DSA-87/SLH-DSA signatures rejected, initiator sends no identity after a failed pin, inert legacy `allowPq`/`requirePq`, legacy v1/v2/v3 / X25519MLKEM768 suite rejected, 2-of-3 hello rejected, TOFU refuses a changed key |
+| `mesh-link.mjs` | **sealed fabric link (v4)**: ephemeral X448 ⊕ ML-KEM-1024 ⊕ FrodoKEM-1344-SHAKE key agreement (fixed suite, no fallback), hybrid **Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f** identity exchanged only inside the sealed channel (responder reveals first), proof bound to role + both fingerprints + full transcript `h2`, SHAKE256 + HKDF-SHA3-512 per-direction keys, ChaCha20-Poly1305 frames with a strict counter. 29/29: three-family identity, proof role/fingerprint/transcript binding, self-fingerprint reflection rejected (`SELF_LINK`), wrong pin (both sides), expected peer name binding (`PEER_NAME_MISMATCH`; `entangle-peer` requires `expect=<peer>` on sealed dials and resolves pins by that name, so a pinned initiator checks before revealing and a rogue responder cannot pick an unpinned name), replayed frame, tampered frame, plaintext-on-wire, identities/signatures never in the clear, forged Ed25519/ML-DSA-87/SLH-DSA signatures rejected, initiator sends no identity after a failed pin, inert legacy `allowPq`/`requirePq`, legacy v1/v2/v3 / X25519MLKEM768 suite rejected, 2-of-3 hello rejected, TOFU refuses a changed key |
 | `pq-posture.mjs` | **crypto-posture gate**: a live handshake reports `SecMesh-TriHybrid-v2`, ~224-bit classical floor, Category 5, the FrodoKEM hedge and a three-family Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f identity; legacy lanes are banned from link code; `entangle-peer` defaults to sealed links and publishes the suite/identity/capabilities, `/e91` carries no key material and binds to loopback; shipped code contains no HAWK; docs and pitchdeck name the triple hybrid and never drift back to an unqualified "PQ capable" |
 | `eshkol-ad.mjs` | **AD cross-check**: the five vendored Eshkol `.esk` modules are evaluated and every printed derivative must match an independently written closed form (or a finite difference of the same function) within a stated tolerance — and the `.esk` min-entropy bound must equal the finite-key gate's, because a second implementation is only worth running if it can disagree |
 | `sweep-novel.mjs` | novel-vector sweep: 3 unseen attack shapes (jittered flood / overdrive / telegr) — behavior repels more than baseline |
@@ -484,11 +484,14 @@ follow-ups (external review still open, HQC queued until its standard is final),
 and the known gaps (TOFU first contact, partial identity privacy, pure-JS Frodo
 constant-time limits):
 [`docs/secmesh-pq-posture.md`](docs/secmesh-pq-posture.md).
+The long-term plan (Node 24 test matrix, external review, HQC, key storage and
+rotation, anti-DoS, formal verification, audit and governance) is in
+[`docs/secmesh-roadmap.md`](docs/secmesh-roadmap.md).
 
 ```bash
 node node-tests/frodo1344-kat.mjs            # KAT counts 0–4 + random/tamper (28/28)
 node node-tests/hybrid-suite.mjs --selftest  # combiner + primitives (22/22)
-node node-tests/mesh-link.mjs --selftest     # sealed link v4: 3-family identity, bound proof, pins, downgrade (28/28)
+node node-tests/mesh-link.mjs --selftest     # sealed link v4: 3-family identity, bound proof, expected-name pins, downgrade (29/29)
 node node-tests/pq-posture.mjs               # posture gate
 ```
 

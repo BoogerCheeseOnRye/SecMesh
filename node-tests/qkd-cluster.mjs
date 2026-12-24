@@ -174,7 +174,7 @@ async function driveMesh(nodes){
     const id = `${init.name}-${resp.name}`;
     const eve = EVE.length ? (EVE.includes(init.name) || EVE.includes(resp.name) ? 0.4 : 0) : 0;
     const reply = await ctlSend(init.control.split(':')[0], +init.control.split(':')[1],
-      { op: 'dial', id, peer: resp.entangle, n: ROUNDS, eve });
+      { op: 'dial', id, peer: resp.entangle, expect: resp.name, n: ROUNDS, eve });
     results.push({ link: id, init: init.name, resp: resp.name, eve,
       chsh: reply.chsh, verdict: reply.verdict, keyBits: reply.keyBits, key: reply.key,
       certBits: reply.certBits, qber: reply.qber, agreed: reply.agreed, error: reply.error });

@@ -182,6 +182,10 @@ k_{B\to A} &= \mathrm{HKDF\text{-}SHA3\text{-}512}(\mathrm{IKM},\, H_2,\, \text{
 \end{align}
 where $\mathrm{lp}(\ell,v) = \mathrm{u8}(|\ell|) \,\|\, \ell \,\|\, \mathrm{u32be}(|v|) \,\|\, v$.
 
+The dialler names the peer it expects. A responder whose clear name differs is
+refused (\code{PEER\_NAME\_MISMATCH}) before the dialler reveals identity, and
+pins resolve by the expected name, never only by the name the responder claims.
+
 There is no fallback. A peer that presents the old v1 suite or an
 \code{X25519MLKEM768} suite is rejected (\code{SUITE\_MISMATCH} / \code{BAD\_HELLO}),
 a hello missing any component or carrying a wrong-size key is rejected before
@@ -304,14 +308,14 @@ key exchanges, 20 tampered ciphertexts, implicit rejection equals
 $\mathrm{SHAKE256}(c \,\|\, s)$. \\
 \code{hybrid-suite} & 22/22: X448 + \mlkem{} + Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f + \frodo{}
 wrappers, combiner determinism, component/transcript sensitivity, label separation. \\
-\code{mesh-link --selftest} & 28/28: fixed tri-hybrid handshake, three-family
+\code{mesh-link --selftest} & 29/29: fixed tri-hybrid handshake, three-family
 identity with role/fingerprint-bound proof over $H_2$, responder-first encrypted
-identity reveal, self-fingerprint refusal, forged-signature rejection, bilateral
-pin mismatch, replayed/tampered frame, inert legacy options, v1/v2/v3/old-suite/
-2-of-3 hello rejection, TOFU mismatch. \\
-\code{pq-posture} & 53/53: live suite and identity metadata; fabric defaults
-to sealed; \code{/e91} without key material on loopback; legacy lanes and HAWK
-banned from shipped code; claims and docs in sync. \\
+identity reveal, expected-name pin binding, self-fingerprint refusal,
+forged-signature rejection, bilateral pin mismatch, replayed/tampered frame,
+inert legacy options, v1/v2/v3/old-suite/2-of-3 hello rejection, TOFU mismatch. \\
+\code{pq-posture} & 55/55: live suite and identity metadata; fabric defaults
+to sealed; \code{/e91} without key material on loopback; expected-name pins;
+roadmap present; legacy lanes and HAWK banned from shipped code; docs in sync. \\
 \code{eshkol-ad} & 24/24: every derivative printed by the five vendored
 \code{.esk} modules matches an independent closed form or finite difference; the
 module's min-entropy bound and the gate's agree to $1.1\times10^{-16}$. \\
@@ -366,8 +370,9 @@ size~\cite{anthropic_hawk}, motivate reporting a lane instead of a label.
         pinning is available and should be the default in any adversarial setting.
   \item \textbf{Identity privacy is partial.} The responder always reveals its
         identity; an initiator reveals its identity only after the responder's
-        fingerprint matches its pin (out-of-band or stored TOFU pin), so a
-        first-contact TOFU peer still learns the initiator's identity.
+        clear name and fingerprint match its expectation and pin (out-of-band or
+        stored TOFU pin), so a first-contact TOFU peer still learns the
+        initiator's identity.
   \item \textbf{The E91 key surface is local by default.} \code{/e91} and
         \code{/bench} carry no key material; the status and key-bearing control
         channels bind to \code{127.0.0.1} unless the trusted-LAN flags
@@ -392,8 +397,8 @@ node node-tests/qkd-selfcheck.mjs                   # fabric + finite-key gate
 node node-tests/eshkol-ad.mjs                       # .esk AD vs closed forms
 node node-tests/frodo1344-kat.mjs                   # FrodoKEM-1344 KAT counts 0–4 + random/tamper
 node node-tests/hybrid-suite.mjs --selftest         # 22/22 primitives + combiner
-node node-tests/mesh-link.mjs --selftest            # 28/28 link properties
-node node-tests/pq-posture.mjs                      # 53/53 posture + claims
+node node-tests/mesh-link.mjs --selftest            # 29/29 link properties
+node node-tests/pq-posture.mjs                      # 55/55 posture + claims
 SECMESH_LINK_DIR=/tmp/links node-tests/qkd-selfcheck.mjs
 \end{verbatim}
 This paper is built with \code{tectonic secmesh-architecture.tex} (or

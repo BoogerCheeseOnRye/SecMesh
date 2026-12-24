@@ -4,7 +4,37 @@ Releases are date-stamped (`STABLE YYYY-MM-DD`) and ship as a tarball in
 [`releases/`](releases/). The repository is the source of truth; a release is a
 verified snapshot of it, not a separate code line.
 
-## Unreleased — 2026-12-24 (link protocol v4: bound proof, responder-first reveal, SLH-DSA, /e91 key leak closed)
+## Unreleased — 2026-12-24 (third review: expected-name pin binding; long-term roadmap)
+
+Follow-up to Claude's review of the v4 commit (shared analysis, 2026-12-24).
+It confirmed the first three v4 fixes from reading and found one remaining pin
+issue. No wire-format change; `LINK_VERSION` stays 4.
+
+### Changed
+
+- **Pins resolve by the expected peer name, not by the name the responder
+  claims.** `handshakeInitiator` accepts `expectedName`; the responder's clear
+  `name` must equal it (`PEER_NAME_MISMATCH`) before the dialler derives keys or
+  sends `link-id`. A caller can also pass `expectedName` to the responder.
+  `confirm()` resolves `expectedFp` with the expected name. A rogue responder
+  that calls itself an unpinned name can no longer turn a pinned dial into TOFU.
+- **Sealed dial requires the expected name.** `entangle-peer` rejects a sealed
+  control `dial` without `expect=<peer>` (`EXPECTED_NAME_REQUIRED`) and passes
+  it into the handshake; `qkd-cluster` sends `expect: <target name>`.
+- **Selftest and gate.** `mesh-link --selftest` 29/29 adds a case where a rogue
+  responder claims another name and receives only the initiator's hello.
+  `pq-posture` 55/55 adds checks for expected-name binding and for the roadmap.
+- **Roadmap.** New [`docs/secmesh-roadmap.md`](docs/secmesh-roadmap.md): now
+  (Node 24 test matrix, external review, hardening tests, release snapshot),
+  next (HQC after its standard is final, FrodoKEM assurance, key storage and
+  rotation, anti-DoS, pin distribution, second implementation), long term
+  (formal verification, audit and reproducible builds, stable spec, transport
+  profile, migration watch, release governance).
+- **Docs.** Updated `docs/secmesh-pq-posture.md` (new section 8),
+  `docs/secmesh-trihybrid.md`, `README.md`, `app/readme.html`, and the
+  architecture paper source (PDF not rebuilt).
+
+## 2026-12-24 (link protocol v4: bound proof, responder-first reveal, SLH-DSA, /e91 key leak closed)
 
 Follow-up to the second Claude review (2026-12-24, of commit `051f6be`). It
 found five new issues; all five are addressed here.
