@@ -26,8 +26,8 @@
  *   - matrix loops always run the full length; no secret-zero skipping.
  *
  * Verification: `node node-tests/frodo1344-kat.mjs` checks the FrodoKEM team's
- * reference KAT (count = 0, salted ISO FrodoKEM-1344-SHAKE) via NIST AES-256
- * CTR_DRBG, plus malformed-ciphertext implicit rejection.
+ * reference KAT (counts 0–4, salted ISO FrodoKEM-1344-SHAKE) via NIST AES-256
+ * CTR_DRBG, plus random/tampered round-trips and implicit rejection.
  */
 import crypto from 'node:crypto';
 

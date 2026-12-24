@@ -1,6 +1,6 @@
 /* mesh-link.mjs — authenticated, encrypted link layer for the entanglement fabric.
  *
- * PROTOCOL v2 — one fixed suite, no negotiation, no classical fallback:
+ * PROTOCOL v3 — one fixed suite, no negotiation, no classical fallback:
  *
  *   suite         SecMesh-TriHybrid-v2
  *   key agreement ephemeral X448  ⊕  ML-KEM-1024  ⊕  FrodoKEM-1344-SHAKE
@@ -9,17 +9,20 @@
  *   combiner      SHAKE256 over length-prefixed labelled secrets + transcript,
  *                 then HKDF-SHA3-512 with the transcript as salt and distinct
  *                 "A->B" / "B->A" info strings (32-byte keys each)
- *   identity      Ed25519 key per node, persisted 0600, peer pinned by fingerprint;
- *                 signatures cover the SHAKE256 hash of each handshake flight
+ *   identity      hybrid Ed25519 + ML-DSA-87 key per node (both mandatory),
+ *                 persisted 0600, peer pinned by fingerprint; identities and
+ *                 signatures travel only inside the sealed channel and both
+ *                 sides sign the full transcript hash h2
  *   transcript    SHAKE256, domain-separated ("hello" 32 bytes, "transcript" 64 bytes)
  *   transport     u32be length-prefixed frames, ChaCha20-Poly1305, 64-bit counter
  *                 nonce, seq + direction bound in the AAD, strict next-counter
  *                 (replay, reorder and tamper close the link)
- *   rigidity      v1 (X25519⊕ML-KEM-768) and any classical-only or ML-KEM-768
- *                 lane are rejected (SUITE_MISMATCH / BAD_HELLO). `allowPq` and
- *                 `requirePq` no longer exist; passing old flags changes nothing.
- *                 If node:crypto lacks X448 or ML-KEM-1024 the handshake fails
- *                 closed with SUITE_UNAVAILABLE.
+ *   rigidity      v1 (X25519⊕ML-KEM-768), v2 and any classical-only or
+ *                 ML-KEM-768 lane are rejected (SUITE_MISMATCH / BAD_HELLO).
+ *                 `allowPq` and `requirePq` no longer exist; passing old flags
+ *                 changes nothing. If node:crypto lacks X448, ML-KEM-1024,
+ *                 Ed25519, ML-DSA-87 or the KDFs the handshake fails closed
+ *                 with SUITE_UNAVAILABLE.
  *
  * Security: the session key stays unpredictable if ANY ONE of X448,
  * ML-KEM-1024 or FrodoKEM-1344-SHAKE holds. An attacker must break all three
@@ -30,7 +33,7 @@
  *
  * Honest scope: this is an un-reviewed bespoke handshake inside a demo bundle,
  * not a standardized wire format. It stops the network attacker in the fabric's
- * threat model; it does not protect a host whose identity key file is stolen.
+ * threat model; it does not protect a host whose identity key files are stolen.
  *
  * Usage (library):
  *   import { loadIdentity, handshakeInitiator, handshakeResponder } from './mesh-link.mjs'
@@ -50,30 +53,66 @@ import {
 } from './hybrid-suite.mjs';
 
 export { SUITE_ID, KEX_LABEL };
-export const LINK_VERSION = 2;
+export const LINK_VERSION = 3;
 export const CIPHER = 'chacha20-poly1305';
 export const KEM_TYPE = 'ml-kem-1024';
+export const IDENTITY_SCHEME = 'ed25519+ml-dsa-87';
 export const HANDSHAKE_MAX = 64 * 1024;          // preamble frame cap
 export const FRAME_MAX = 8 * 1024 * 1024;        // max sealed frame (bulk fabric payloads)
 const AAD_PREFIX = 'SecMesh-TriHybrid-v2|frame|';
 const HELLO_DOMAIN = 'SecMesh-TriHybrid-v2|hello';
 const TRANSCRIPT_DOMAIN_STR = 'SecMesh-TriHybrid-v2|transcript';
+const ID_PROOF_DOMAIN = 'SecMesh-TriHybrid-v2|identity-proof';
+const ID_FP_LABEL = 'SecMesh-Identity-v3';
 const SIZES_FIXED = Object.freeze({
-  ed25519Spki: 44, nonce: 32, ed25519Sig: 64,
+  ed25519Spki: 44, mlDsa87Spki: 2614, nonce: 32, ed25519Sig: 64, mlDsa87Sig: 4627,
 });
 
 export function capabilities(){
   return suiteCapabilities();
 }
 
-/* ── identity + TOFU pin store ─────────────────────────────────────────────── */
-
-export function fingerprint(pubKey){
-  return crypto.createHash('sha256')
-    .update(pubKey.export({ type: 'spki', format: 'der' }))
-    .digest('hex');
+/* Fingerprint over both identity public keys (SPKI DER), length-framed under a
+ * versioned label so an Ed25519 key and an ML-DSA-87 key can never be swapped. */
+export function fingerprint(pub){
+  const ed = pub && pub.ed25519, ml = pub && pub.mlDsa87;
+  if (!Buffer.isBuffer(ed) || !Buffer.isBuffer(ml))
+    throw new LinkError('BAD_IDENTITY', 'fingerprint requires both Ed25519 and ML-DSA-87 public keys');
+  const h = crypto.createHash('sha256');
+  const part = (label, buf) => {
+    const l = Buffer.alloc(4); l.writeUInt32BE(buf.length, 0);
+    h.update(label); h.update(l); h.update(buf);
+  };
+  h.update(ID_FP_LABEL + '|');
+  part('ed25519', ed);
+  part('ml-dsa-87', ml);
+  return h.digest('hex');
 }
 export function shortFp(fp){ return fp ? fp.slice(0, 16) : '—'; }
+
+/* Both identity signatures cover the full transcript hash h2 under a dedicated
+ * domain label. The ML-DSA-87 signature is mandatory: a valid Ed25519 signature
+ * alone is never accepted. */
+export function signIdentityProof(identity, transcriptHash){
+  const msg = labeledHash(64, ID_PROOF_DOMAIN, transcriptHash);
+  return {
+    ed25519: crypto.sign(null, msg, identity.ed25519Priv),
+    mlDsa87: crypto.sign(null, msg, identity.mlDsaPriv),
+  };
+}
+export function verifyIdentityProof(pub, transcriptHash, sig){
+  const msg = labeledHash(64, ID_PROOF_DOMAIN, transcriptHash);
+  const check = (der, s) => {
+    try {
+      if (!Buffer.isBuffer(der) || !Buffer.isBuffer(s)) return false;
+      const key = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' });
+      return crypto.verify(null, msg, key, s) === true;
+    } catch (e) { return false; }
+  };
+  const ed25519 = check(pub && pub.ed25519, sig && sig.ed25519);
+  const mlDsa87 = check(pub && pub.mlDsa87, sig && sig.mlDsa87);
+  return { ed25519, mlDsa87, ok: ed25519 && mlDsa87 };
+}
 
 export function linkDir(dir){
   const d = dir || process.env.SECMESH_LINK_DIR || path.join(os.homedir(), '.secmesh');
@@ -81,21 +120,32 @@ export function linkDir(dir){
   return d;
 }
 
-/* Generate-or-load this node's Ed25519 identity. The private key never leaves the
- * file (mode 0600); callers only ever need the public half + fingerprint. */
+/* Generate-or-load this node's hybrid identity: an Ed25519 key (legacy file
+ * `<name>.key`) plus an ML-DSA-87 key (`<name>.mldsa87.key`). The private keys
+ * never leave their files (mode 0600). Both keys are mandatory; there is no
+ * classical-only identity lane. */
 export function loadIdentity({ dir, name = 'node' } = {}){
   const d = linkDir(dir);
   const base = String(name).replace(/[^A-Za-z0-9_.-]/g, '_');
-  const file = path.join(d, base + '.key');
-  let priv;
-  if (fs.existsSync(file)){
-    priv = crypto.createPrivateKey({ key: fs.readFileSync(file, 'utf8'), format: 'pem', type: 'pkcs8' });
-  } else {
-    priv = crypto.generateKeyPairSync('ed25519').privateKey;
+  const edFile = path.join(d, base + '.key');
+  const mlFile = path.join(d, base + '.mldsa87.key');
+  const loadOrCreate = (file, type) => {
+    if (fs.existsSync(file))
+      return crypto.createPrivateKey({ key: fs.readFileSync(file, 'utf8'), format: 'pem', type: 'pkcs8' });
+    const priv = crypto.generateKeyPairSync(type).privateKey;
     fs.writeFileSync(file, priv.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
-  }
-  const pub = crypto.createPublicKey(priv);
-  return { priv, pub, fp: fingerprint(pub), file };
+    return priv;
+  };
+  const ed25519Priv = loadOrCreate(edFile, 'ed25519');
+  const mlDsaPriv = loadOrCreate(mlFile, 'ml-dsa-87');
+  const edPub = crypto.createPublicKey(ed25519Priv);
+  const mlPub = crypto.createPublicKey(mlDsaPriv);
+  const edDer = edPub.export({ type: 'spki', format: 'der' });
+  const mlDer = mlPub.export({ type: 'spki', format: 'der' });
+  if (edDer.length !== SIZES_FIXED.ed25519Spki || mlDer.length !== SIZES_FIXED.mlDsa87Spki)
+    throw new LinkError('BAD_IDENTITY', 'identity key sizes are wrong');
+  const pub = { ed25519: edDer, mlDsa87: mlDer };
+  return { ed25519Priv, mlDsaPriv, pub, fp: fingerprint(pub), file: edFile, mlFile };
 }
 
 function pinsFile(d){ return path.join(linkDir(d), 'known_links.json'); }
@@ -217,15 +267,15 @@ function canon(v){
 function b64(buf){ return Buffer.isBuffer(buf) ? buf.toString('base64') : buf; }
 function unb64(s){ return Buffer.from(String(s || ''), 'base64'); }
 
-function requireBuf(b64field, expected, label){
+function requireBuf(b64field, expected, label, code = 'BAD_HELLO'){
   if (typeof b64field !== 'string' || !b64field.length)
-    throw new LinkError('BAD_HELLO', label + ' missing');
+    throw new LinkError(code, label + ' missing');
   const b = unb64(b64field);
   if (b.length !== expected)
-    throw new LinkError('BAD_HELLO', `${label} must be ${expected} bytes, got ${b.length}`);
+    throw new LinkError(code, `${label} must be ${expected} bytes, got ${b.length}`);
   // Reject non-canonical base64 so two encodings cannot hash differently.
   if (b.toString('base64') !== b64field)
-    throw new LinkError('BAD_HELLO', label + ' is not canonical base64');
+    throw new LinkError(code, label + ' is not canonical base64');
   return b;
 }
 
@@ -312,6 +362,8 @@ function deriveMeta(role, peerFp, peerName){
     classicalBits: 224,
     pqCategory: 5,
     hedge: frodokem.params.name,
+    identity: IDENTITY_SCHEME,
+    pqIdentity: true,
     cipher: CIPHER,
   };
 }
@@ -323,12 +375,36 @@ function finishKeys(role, { x448Secret, mlkemSecret, frodoSecret, transcript }){
   return role === 'A' ? { txKey: keyAB, rxKey: keyBA } : { txKey: keyBA, rxKey: keyAB };
 }
 
-async function confirm(link, identity){
-  await link.send({ op: 'link-confirm', v: LINK_VERSION, suite: SUITE_ID, fp: identity.fp, name: link.meta.peerName });
+/* Key confirmation + identity exchange, all inside the sealed channel. Each side
+ * reveals its hybrid public keys, proves possession over the full transcript h2
+ * with BOTH Ed25519 and ML-DSA-87, and the receiver checks the fingerprint (and
+ * any out-of-band pin) before the link is returned. No identity material or
+ * signature appears in the clear handshake flights. */
+async function confirm(link, identity, expectedFp, transcriptHash){
+  const proof = signIdentityProof(identity, transcriptHash);
+  await link.send({
+    op: 'link-confirm', v: LINK_VERSION, suite: SUITE_ID, name: link.meta.peerName,
+    fp: identity.fp,
+    id: { ed25519: b64(identity.pub.ed25519), mlDsa87: b64(identity.pub.mlDsa87) },
+    sig: { ed25519: b64(proof.ed25519), mlDsa87: b64(proof.mlDsa87) },
+  });
   const got = await link.recv();
   if (!got || got.op !== 'link-confirm') throw new LinkError('BAD_CONFIRM', 'missing key confirmation');
   if (got.v !== LINK_VERSION || got.suite !== SUITE_ID) throw new LinkError('BAD_CONFIRM', 'key confirmation suite mismatch');
-  if (got.fp !== link.meta.peerFp) throw new LinkError('BAD_CONFIRM', 'key confirmation fingerprint mismatch');
+  if (!got.id || typeof got.id !== 'object') throw new LinkError('BAD_CONFIRM', 'missing identity');
+  const edDer = requireBuf(got.id.ed25519, SIZES_FIXED.ed25519Spki, 'identity Ed25519 key', 'BAD_CONFIRM');
+  const mlDer = requireBuf(got.id.mlDsa87, SIZES_FIXED.mlDsa87Spki, 'identity ML-DSA-87 key', 'BAD_CONFIRM');
+  const peerFp = fingerprint({ ed25519: edDer, mlDsa87: mlDer });
+  if (got.fp !== peerFp) throw new LinkError('BAD_CONFIRM', 'identity fingerprint mismatch');
+  if (expectedFp && expectedFp !== peerFp)
+    throw new LinkError('PIN_MISMATCH', `peer fingerprint ${shortFp(peerFp)} != pinned ${shortFp(expectedFp)}`);
+  if (!got.sig || typeof got.sig !== 'object') throw new LinkError('BAD_CONFIRM', 'missing identity signature');
+  const sigEd = requireBuf(got.sig.ed25519, SIZES_FIXED.ed25519Sig, 'identity Ed25519 signature', 'BAD_CONFIRM');
+  const sigMl = requireBuf(got.sig.mlDsa87, SIZES_FIXED.mlDsa87Sig, 'identity ML-DSA-87 signature', 'BAD_CONFIRM');
+  const v = verifyIdentityProof({ ed25519: edDer, mlDsa87: mlDer }, transcriptHash, { ed25519: sigEd, mlDsa87: sigMl });
+  if (!v.ed25519) throw new LinkError('BAD_SIGNATURE', 'Ed25519 identity signature invalid');
+  if (!v.mlDsa87) throw new LinkError('BAD_SIGNATURE', 'ML-DSA-87 identity signature invalid');
+  link.meta.peerFp = peerFp;
   return link;
 }
 
@@ -337,7 +413,8 @@ const HANDSHAKE_TIMEOUT = 20000;
 /* Initiator (fabric role 'A'): offer ephemeral X448 + ML-KEM-1024 + FrodoKEM-1344
  * public keys, prove identity. No allowPq / requirePq options exist. */
 async function _handshakeInitiator(sock, { identity, name = 'node', expectedFp } = {}){
-  if (!identity || !identity.priv) throw new LinkError('NO_IDENTITY', 'handshake requires an identity');
+  if (!identity || !identity.ed25519Priv || !identity.mlDsaPriv)
+    throw new LinkError('NO_IDENTITY', 'handshake requires a hybrid Ed25519 + ML-DSA-87 identity');
   requireSuite();
   const reader = new FrameReader(sock, { max: HANDSHAKE_MAX });
   const caps = requireSuite();
@@ -347,28 +424,21 @@ async function _handshakeInitiator(sock, { identity, name = 'node', expectedFp }
   const frodoKp = frodokem.keypair();
   const hello = {
     v: LINK_VERSION, suite: SUITE_ID, name, role: 'A',
-    id: b64(identity.pub.export({ type: 'spki', format: 'der' })),
     eph: b64(eph.publicDer),
     mlkem: b64(mlkem.publicDer),
     frodo: b64(frodoKp.publicKey),
     nonce: b64(crypto.randomBytes(SIZES_FIXED.nonce)),
   };
   const h1 = labeledHash(32, HELLO_DOMAIN, Buffer.from(canon(hello), 'utf8'));
-  const sig = crypto.sign(null, h1, identity.priv);
-  await reader.write(Buffer.from(JSON.stringify({ hello, sig: b64(sig) })));
+  await reader.write(Buffer.from(JSON.stringify({ hello })));
 
   const f2 = await reader.read(HANDSHAKE_TIMEOUT);
   const msg2 = parseFrame(f2, 'responder preamble');
   const b = msg2.b;
   suiteCheck(b);
   if (b.role !== undefined && b.role !== 'B') throw new LinkError('BAD_HELLO', 'responder role malformed');
-  const peerPub = crypto.createPublicKey({ key: requireBuf(b.id, SIZES_FIXED.ed25519Spki, 'identity'), format: 'der', type: 'spki' });
-  const peerFp = fingerprint(peerPub);
-  if (expectedFp && expectedFp !== peerFp) throw new LinkError('PIN_MISMATCH', `peer fingerprint ${shortFp(peerFp)} != pinned ${shortFp(expectedFp)}`);
 
   const h2 = labeledHash(64, TRANSCRIPT_DOMAIN_STR, h1, Buffer.from(canon(b), 'utf8'));
-  if (!crypto.verify(null, h2, peerPub, requireBuf(msg2.sig, SIZES_FIXED.ed25519Sig, 'signature')))
-    throw new LinkError('BAD_SIGNATURE', 'responder signature invalid');
 
   const peerEph = requireBuf(b.eph, SIZES.x448PublicDer, 'X448 public key');
   const mlkemCt = requireBuf(b.mlkemct, SIZES.mlkemCiphertext, 'ML-KEM-1024 ciphertext');
@@ -380,15 +450,16 @@ async function _handshakeInitiator(sock, { identity, name = 'node', expectedFp }
   frodoKp.secretKey.fill(0);
 
   const keys = finishKeys('A', { x448Secret, mlkemSecret, frodoSecret, transcript: h2 });
-  const meta = deriveMeta('A', peerFp, b.name || 'peer');
+  const meta = deriveMeta('A', null, b.name || 'peer');
   const link = new SealedLink(sock, reader, { ...keys, meta });
-  return confirm(link, identity);
+  return confirm(link, identity, expectedFp, h2);
 }
 
 /* Responder (fabric role 'B'): verify the offer, encapsulate to both KEM public
  * keys, prove identity. */
 async function _handshakeResponder(sock, { identity, name = 'peer', expectedFp } = {}){
-  if (!identity || !identity.priv) throw new LinkError('NO_IDENTITY', 'handshake requires an identity');
+  if (!identity || !identity.ed25519Priv || !identity.mlDsaPriv)
+    throw new LinkError('NO_IDENTITY', 'handshake requires a hybrid Ed25519 + ML-DSA-87 identity');
   requireSuite();
   const reader = new FrameReader(sock, { max: HANDSHAKE_MAX });
   const f1 = await reader.read(HANDSHAKE_TIMEOUT);
@@ -397,13 +468,7 @@ async function _handshakeResponder(sock, { identity, name = 'peer', expectedFp }
   suiteCheck(hello);
   if (hello.role !== 'A') throw new LinkError('BAD_HELLO', 'initiator role malformed');
 
-  const idDer = requireBuf(hello.id, SIZES_FIXED.ed25519Spki, 'identity');
-  const peerPub = crypto.createPublicKey({ key: idDer, format: 'der', type: 'spki' });
-  const peerFp = fingerprint(peerPub);
-  if (expectedFp && expectedFp !== peerFp) throw new LinkError('PIN_MISMATCH', `peer fingerprint ${shortFp(peerFp)} != pinned ${shortFp(expectedFp)}`);
   const h1 = labeledHash(32, HELLO_DOMAIN, Buffer.from(canon(hello), 'utf8'));
-  if (!crypto.verify(null, h1, peerPub, requireBuf(msg1.sig, SIZES_FIXED.ed25519Sig, 'signature')))
-    throw new LinkError('BAD_SIGNATURE', 'initiator signature invalid');
 
   const peerEph = requireBuf(hello.eph, SIZES.x448PublicDer, 'X448 public key');
   const peerMlkem = requireBuf(hello.mlkem, SIZES.mlkemPublicDer, 'ML-KEM-1024 public key');
@@ -414,23 +479,21 @@ async function _handshakeResponder(sock, { identity, name = 'peer', expectedFp }
   const frodoEnc = frodokem.encapsulate(peerFrodo);
   const b = {
     v: LINK_VERSION, suite: SUITE_ID, name, role: 'B',
-    id: b64(identity.pub.export({ type: 'spki', format: 'der' })),
     eph: b64(eph.publicDer),
     mlkemct: b64(mlkemEnc.ciphertext),
     frodoct: b64(frodoEnc.ciphertext),
     nonce: b64(crypto.randomBytes(SIZES_FIXED.nonce)),
   };
   const h2 = labeledHash(64, TRANSCRIPT_DOMAIN_STR, h1, Buffer.from(canon(b), 'utf8'));
-  const sig = crypto.sign(null, h2, identity.priv);
-  await reader.write(Buffer.from(JSON.stringify({ b, sig: b64(sig) })));
+  await reader.write(Buffer.from(JSON.stringify({ b })));
 
   const x448Secret = x448Shared(eph.privateKey, peerEph);
   const keys = finishKeys('B', {
     x448Secret, mlkemSecret: mlkemEnc.sharedSecret, frodoSecret: frodoEnc.sharedSecret, transcript: h2,
   });
-  const meta = deriveMeta('B', peerFp, hello.name || 'peer');
+  const meta = deriveMeta('B', null, hello.name || 'peer');
   const link = new SealedLink(sock, reader, { ...keys, meta });
-  return confirm(link, identity);
+  return confirm(link, identity, expectedFp, h2);
 }
 
 /* Any handshake failure tears the socket down: a half-open link must never be
@@ -483,7 +546,7 @@ async function selftest(){
   };
 
   const caps = capabilities();
-  console.log(`mesh-link selftest — node ${process.version} · x448=${caps.x448} mlkem1024=${caps.mlkem1024} frodo=js chaCha=${caps.chacha20Poly1305}`);
+  console.log(`mesh-link selftest — node ${process.version} · x448=${caps.x448} mlkem1024=${caps.mlkem1024} mlDsa87=${caps.mlDsa87} frodo=js chaCha=${caps.chacha20Poly1305}`);
   if (!caps.available){
     bad('runtime lacks required primitives — fail-closed; cannot run selftest');
     console.log(`MESH-LINK-FAIL: ${fail} red / ${pass} green`);
@@ -501,6 +564,10 @@ async function selftest(){
     ? ok(`handshake suite=${la.meta.suite} kex=${la.meta.kex} (${hsMs.toFixed(0)} ms loopback)`)
     : bad('suite/lane metadata wrong: ' + JSON.stringify([la.meta, lb.meta]));
   (la.meta.peerFp === idB.fp && lb.meta.peerFp === idA.fp) ? ok('both sides authenticated the pinned identity') : bad('peer fingerprints wrong');
+  (la.meta.identity === IDENTITY_SCHEME && lb.meta.identity === IDENTITY_SCHEME &&
+   la.meta.pqIdentity === true && lb.meta.pqIdentity === true)
+    ? ok(`identity is hybrid Ed25519 + ML-DSA-87 (${IDENTITY_SCHEME}) — post-quantum authentication`)
+    : bad('identity metadata wrong: ' + JSON.stringify([la.meta.identity, lb.meta.identity]));
   await la.send({ op: 'echo', body: 'hello fabric' });
   const got = await lb.recv();
   got.op === 'echo' && got.body === 'hello fabric' ? ok('sealed A→B payload round-trips') : bad('A→B payload wrong');
@@ -565,6 +632,11 @@ async function selftest(){
     await b.recv();
     const wire = Buffer.concat(seen).toString('latin1');
     (!wire.includes('secret-marker-7f3a') && !wire.includes('DEADBEEF')) ? ok('payload never appears in the clear on the wire') : bad('plaintext leaked');
+    const edB64 = ida.pub.ed25519.toString('base64'), mlB64 = ida.pub.mlDsa87.toString('base64');
+    const idLeak = wire.includes(ida.fp) || wire.includes(edB64) || wire.includes(mlB64) ||
+                   wire.includes(mlB64.slice(0, 40)) || wire.includes(edB64.slice(0, 32));
+    !idLeak ? ok('identities and signatures never appear in the clear (encrypted inside the handshake)')
+            : bad('identity material visible on the wire before encryption');
     a.close(); b.close(); srv.close();
   }
 
@@ -577,14 +649,11 @@ async function selftest(){
     opt.close();
 
     // send a crafted hello to a fresh responder and collect its error code
-    const probeIda = loadIdentity({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'secmesh-link-')), name: 'probe' });
-    const probeResponder = async (hello, domain = HELLO_DOMAIN) => {
+    const probeResponder = async (hello) => {
       const { cA, sockB, srv } = await rawPair();
-      const h1 = labeledHash(32, domain, Buffer.from(canon(hello), 'utf8'));
-      const sig = crypto.sign(null, h1, probeIda.priv);
       const resp = handshakeResponder(sockB, { identity: loadIdentity({ dir: fs.mkdtempSync(path.join(os.tmpdir(), 'secmesh-link-')), name: 'b' }) })
         .then(() => ({ ok: true })).catch(e => ({ ok: false, code: e.code, msg: e.message }));
-      const payload = Buffer.from(JSON.stringify({ hello, sig: sig.toString('base64') }));
+      const payload = Buffer.from(JSON.stringify({ hello }));
       const hdr = Buffer.alloc(4); hdr.writeUInt32BE(payload.length, 0);
       cA.write(Buffer.concat([hdr, payload]));
       const r = await resp;
@@ -594,13 +663,16 @@ async function selftest(){
     const eA = generateX448(), mA = generateMlKem1024(), fA = frodokem.keypair();
     const baseHello = {
       v: LINK_VERSION, suite: SUITE_ID, name: 'probe', role: 'A',
-      id: probeIda.pub.export({ type: 'spki', format: 'der' }).toString('base64'),
       eph: eA.publicDer.toString('base64'), mlkem: mA.publicDer.toString('base64'),
       frodo: fA.publicKey.toString('base64'), nonce: crypto.randomBytes(32).toString('base64'),
     };
     const legacyHello = { ...baseHello, v: 1, suite: 'X25519MLKEM768' };
     let r = await probeResponder(legacyHello);
     (!r.ok && r.code === 'BAD_HELLO') ? ok('legacy v1 hello rejected (' + r.code + ')') : bad('legacy hello accepted: ' + JSON.stringify(r));
+    const v2Hello = { ...baseHello, v: 2 };
+    r = await probeResponder(v2Hello);
+    (!r.ok && r.code === 'BAD_HELLO') ? ok('legacy v2 (cleartext Ed25519 identity) hello rejected (' + r.code + ')')
+                                       : bad('legacy v2 hello accepted: ' + JSON.stringify(r));
     const oldSuiteHello = { ...baseHello, suite: 'X25519MLKEM768' };
     r = await probeResponder(oldSuiteHello);
     (!r.ok && r.code === 'SUITE_MISMATCH') ? ok('old X25519MLKEM768 suite rejected (' + r.code + ')') : bad('old suite accepted: ' + JSON.stringify(r));
@@ -616,7 +688,35 @@ async function selftest(){
     eA.privateKey = null; fA.secretKey.fill(0);
   }
 
-  // 7. TOFU pins once, then refuses a changed key
+  // 7. hybrid PQ identity: both signatures over the full transcript are mandatory
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secmesh-link-'));
+    const idX = loadIdentity({ dir, name: 'x' });
+    const other = loadIdentity({ dir, name: 'attacker' });
+    const h = labeledHash(64, 'SecMesh-TriHybrid-v2|selftest-transcript', Buffer.from('t'));
+    const sig = signIdentityProof(idX, h);
+    const good = verifyIdentityProof(idX.pub, h, sig);
+    const badEd = Buffer.from(sig.ed25519); badEd[0] ^= 1;
+    const badMl = Buffer.from(sig.mlDsa87); badMl[10] ^= 1;
+    const otherH = Buffer.from(h); otherH[0] ^= 1;
+    const vEd = verifyIdentityProof(idX.pub, h, { ed25519: badEd, mlDsa87: sig.mlDsa87 });
+    const vMl = verifyIdentityProof(idX.pub, h, { ed25519: sig.ed25519, mlDsa87: badMl });
+    const vH = verifyIdentityProof(idX.pub, otherH, sig);
+    (good.ok && good.ed25519 && good.mlDsa87 && !vEd.ok && !vEd.ed25519 && vEd.mlDsa87 &&
+     !vMl.ok && vMl.ed25519 && !vMl.mlDsa87 && !vH.ok)
+      ? ok('identity proof verifies only with BOTH Ed25519 and ML-DSA-87 over the full transcript')
+      : bad('identity proof accepted a forged signature or wrong transcript: ' + JSON.stringify({ good, vEd, vMl, vH }));
+
+    // rogue peers: advertise the real public keys but sign with another key
+    const rogueMl = { ...idX, mlDsaPriv: other.mlDsaPriv };
+    await expectThrow('peer with forged ML-DSA-87 identity signature rejected', 'BAD_SIGNATURE',
+      () => loopbackPair({ identity: rogueMl }));
+    const rogueEd = { ...idX, ed25519Priv: other.ed25519Priv };
+    await expectThrow('peer with forged Ed25519 identity signature rejected', 'BAD_SIGNATURE',
+      () => loopbackPair({ identity: rogueEd }));
+  }
+
+  // 8. TOFU pins once, then refuses a changed key
   {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secmesh-link-'));
     const first = pinPeer({ dir, name: 'box', fp: 'aa'.repeat(32) });

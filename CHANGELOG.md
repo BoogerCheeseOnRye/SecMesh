@@ -4,7 +4,57 @@ Releases are date-stamped (`STABLE YYYY-MM-DD`) and ship as a tarball in
 [`releases/`](releases/). The repository is the source of truth; a release is a
 verified snapshot of it, not a separate code line.
 
-## Unreleased — 2026-12-18 (SecMesh-TriHybrid-v2)
+## Unreleased — 2026-12-24 (link protocol v3: PQ identity, encrypted identities)
+
+Follow-up to the independent Claude free-tier measurement (2026-12-23). That
+measurement ranked SecMesh's key exchange ahead of the six compared projects on
+key exchange alone, but named low assurance: classical authentication, the
+initiator signing only its own hello, identities in the clear, and thin FrodoKEM
+test coverage. It recommended, in order: external review; ML-DSA identity
+(alone or alongside Ed25519); initiator signing the full transcript; a
+non-lattice component such as HQC once standardized; encrypting identities and
+expanding Frodo vectors.
+
+### Changed (breaking: link protocol v3)
+
+- **Hybrid post-quantum identity.** Each node now holds an **Ed25519** key
+  (`<name>.key`, unchanged path) plus an **ML-DSA-87** key (FIPS 204,
+  `<name>.mldsa87.key`), both mode 0600. Both are mandatory: a runtime without
+  ML-DSA-87 fails closed (`SUITE_UNAVAILABLE`). The pinned fingerprint is
+  SHA-256 over both SPKI public keys (`SecMesh-Identity-v3`), so old Ed25519-only
+  pins no longer match and must be re-pinned.
+- **Full-transcript signatures, both sides.** `LINK_VERSION = 3`. Both parties
+  sign `SHAKE256(64, "SecMesh-TriHybrid-v2|identity-proof" || h2)` — the full
+  transcript hash — and the receiver requires **both** signatures to verify
+  (`BAD_SIGNATURE` otherwise).
+- **Identities encrypted inside the handshake.** The clear `hello` / `b` flights
+  carry only ephemeral key shares, name, role and nonce — no identity keys and
+  no signatures. Identities and signatures are exchanged in the first AEAD
+  frames of `link-confirm`; pin checks run there. An active attacker cannot
+  impersonate a peer, and link data is never released before confirmation.
+- **Legacy v2 rejected.** v1, v2 and X25519MLKEM768 hellos fail with `BAD_HELLO` /
+  `SUITE_MISMATCH`.
+- **`entangle-peer` status.** `/e91` adds `identityScheme: "ed25519+ml-dsa-87"`,
+  `pqIdentity: true` and `runtimeMlDsa87`.
+- **FrodoKEM vectors expanded.** `node-tests/frodo1344-kat.mjs` now checks
+  reference KAT counts 0–4 byte-for-byte (25 checks), implicit rejection, 20
+  random key exchanges and 20 tampered ciphertexts (28/28).
+- **Gates.** `hybrid-suite.mjs --selftest` 21/21, `mesh-link.mjs --selftest`
+  23/23, `frodo1344-kat.mjs` 28/28, `pq-posture.mjs` 47/47 (updated for v3 +
+  PQ identity).
+
+### Queued / not done
+
+- **External review** of the handshake cannot be done in-repo; reviewer notes
+  are in `docs/secmesh-pq-posture.md` §6.
+- **HQC (non-lattice backup)** is queued until its standard is final; the
+  combiner is already label-separated for a fourth component. No unstandardized
+  KEM was added.
+- **Docs.** Updated `docs/secmesh-trihybrid.md`, `docs/secmesh-pq-posture.md`,
+  `README.md`, `app/readme.html`, and the architecture paper source (PDF not
+  rebuilt).
+
+## 2026-12-18 (SecMesh-TriHybrid-v2)
 
 ### Changed (breaking: link protocol v2)
 

@@ -19,7 +19,7 @@ import { runLink } from './entangle-qkd.mjs';
 import {
   loadIdentity, pinPeer, shortFp,
   handshakeInitiator, handshakeResponder, capabilities,
-  SUITE_ID, KEX_LABEL,
+  SUITE_ID, KEX_LABEL, IDENTITY_SCHEME,
 } from './mesh-link.mjs';
 
 const ARGS = process.argv.slice(2);
@@ -33,8 +33,9 @@ const P_STA = +arg('status', P_CTL + 1);
 const NAME  = arg('name', 'node');
 // ── sealed link layer (default ON) ──────────────────────────────────────────
 // Every fabric link is an authenticated, encrypted channel with ONE fixed suite:
-// Ed25519 identity + X448 ⊕ ML-KEM-1024 ⊕ FrodoKEM-1344-SHAKE, SHAKE256 +
-// HKDF-SHA3-512 combiner, AEAD frames with a strict counter. There is no
+// hybrid Ed25519 + ML-DSA-87 identity (exchanged inside the sealed channel) +
+// X448 ⊕ ML-KEM-1024 ⊕ FrodoKEM-1344-SHAKE, SHAKE256 + HKDF-SHA3-512 combiner,
+// AEAD frames with a strict counter. There is no
 // allow-pq / require-pq switch and no classical fallback: a runtime that lacks
 // X448 or ML-KEM-1024 fails closed (SUITE_UNAVAILABLE). `--sealed 0` restores
 // the legacy cleartext newline-JSON wire ONLY for compatibility debugging; the
@@ -209,8 +210,11 @@ httpServe((req, res) => {
         kex: KEX_LABEL,
         requirePq: true,
         identityFp: identity ? shortFp(identity.fp) : null,
+        identityScheme: IDENTITY_SCHEME,
+        pqIdentity: true,
         runtimeX448: caps.x448,
         runtimeMlKem1024: caps.mlkem1024,
+        runtimeMlDsa87: caps.mlDsa87,
         runtimeFrodoKem: caps.frodokem ? '1344-shake-js' : 'missing',
         pqLinks: live.filter(l => l.pq).length,
         links: live.length,
