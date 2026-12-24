@@ -86,13 +86,14 @@ export function capabilities(){
     x448: hasKeyType(X448_TYPE),
     mlkem1024: hasKeyType(MLKEM_TYPE),
     ed25519: hasKeyType('ed25519'),
+    mlDsa87: hasKeyType('ml-dsa-87'),
     shake256: hasHash('shake256'),
     shake128: hasHash('shake128'),
     hkdfSha3_512: (() => { try { crypto.hkdfSync(HKDF_HASH, Buffer.alloc(32), Buffer.alloc(32), Buffer.alloc(8), 32); return true; } catch (e) { return false; } })(),
     frodokem: true,             // pure JS module is always present
     chacha20Poly1305: crypto.getCiphers().includes('chacha20-poly1305'),
   };
-  cap.available = cap.x448 && cap.mlkem1024 && cap.shake256 && cap.shake128 && cap.hkdfSha3_512;
+  cap.available = cap.x448 && cap.mlkem1024 && cap.ed25519 && cap.mlDsa87 && cap.shake256 && cap.shake128 && cap.hkdfSha3_512;
   _caps = Object.freeze(cap);
   return _caps;
 }
@@ -100,7 +101,7 @@ export function capabilities(){
 export function requireSuite(){
   const c = capabilities();
   if (!c.available){
-    const missing = ['x448', 'mlkem1024', 'shake256', 'shake128', 'hkdfSha3_512'].filter(k => !c[k]);
+    const missing = ['x448', 'mlkem1024', 'ed25519', 'mlDsa87', 'shake256', 'shake128', 'hkdfSha3_512'].filter(k => !c[k]);
     const err = new Error('SecMesh-TriHybrid-v2 requires Node/OpenSSL with ' + missing.join(', ') +
       ' — no fallback lane exists');
     err.code = 'SUITE_UNAVAILABLE';
@@ -242,6 +243,8 @@ async function selfTest(){
   const caps = capabilities();
   ok(caps.x448, 'X448 available in node:crypto');
   ok(caps.mlkem1024, 'ML-KEM-1024 available in node:crypto');
+  ok(caps.ed25519, 'Ed25519 available in node:crypto');
+  ok(caps.mlDsa87, 'ML-DSA-87 available in node:crypto');
   ok(caps.shake256 && caps.shake128, 'SHAKE256 + SHAKE128 available');
   ok(caps.hkdfSha3_512, 'HKDF-SHA3-512 available');
   ok(caps.available, 'full TriHybrid suite available (fail-closed if not)');

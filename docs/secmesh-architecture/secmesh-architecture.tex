@@ -30,7 +30,8 @@ discussed separately: a self-stabilizing health field that replaces rules with
 proportional, local response; a simulated E91 entanglement fabric whose verdict
 is a finite-key stopping rule rather than a bare Bell threshold; and --- as of
 this revision --- a sealed transport that authenticates every fabric link with a
-pinned Ed25519 identity and agrees keys with an ephemeral $\xdd \oplus \mlkem{}
+pinned hybrid Ed25519 + ML-DSA-87 identity (exchanged encrypted; both sides
+sign the full transcript) and agrees keys with an ephemeral $\xdd \oplus \mlkem{}
 \oplus \frodo{}$ triple hybrid: SHAKE256 over labelled, length-prefixed secrets
 and the transcript, then HKDF-SHA3-512 with directional info strings. The suite
 is fixed --- no negotiation, no fallback, no ML-KEM-768 or X25519 lane. We
@@ -144,8 +145,8 @@ that the E91 simulator is photonic device-independent QKD.
 
 \subsection{Handshake}
 
-Let $A$ be the dialler and $B$ the acceptor. Each holds a long-term Ed25519
-identity. Per link, $A$ generates an ephemeral X448 key pair, an ephemeral
+Let $A$ be the dialler and $B$ the acceptor. Each holds a long-term hybrid
+Ed25519 + ML-DSA-87 identity. Per link, $A$ generates an ephemeral X448 key pair, an ephemeral
 \mlkem{} key pair and an ephemeral \frodo{} key pair; $B$ generates an ephemeral
 X448 pair and encapsulates to both KEM public keys. All three components and the
 suite identifier \code{SecMesh-TriHybrid-v2} are mandatory. Transcripts are hashed
@@ -157,10 +158,10 @@ identical bytes.
 \toprule
 \# & Direction & Content & Bound by \\
 \midrule
-1 & $A\to B$ & $\{\text{name}_A, \mathrm{id}_A, e_A, \mathrm{kem}_A, \mathrm{fro}_A, n_A\}$, $\sigma_A$ & Ed25519 over $H_1$ \\
-2 & $B\to A$ & $\{\text{name}_B, \mathrm{id}_B, e_B, c_{\text{kem}}, c_{\text{fro}}, n_B\}$, $\sigma_B$ & Ed25519 over $H_2$ \\
-3 & $A\to B$ & sealed confirmation of $\mathrm{fp}_A$ & AEAD, $k_{A\to B}$, seq 0 \\
-4 & $B\to A$ & sealed confirmation of $\mathrm{fp}_B$ & AEAD, $k_{B\to A}$, seq 0 \\
+1 & $A\to B$ & $\{\text{name}_A, e_A, \mathrm{kem}_A, \mathrm{fro}_A, n_A\}$ & no identity in the clear \\
+2 & $B\to A$ & $\{\text{name}_B, e_B, c_{\text{kem}}, c_{\text{fro}}, n_B\}$ & no identity in the clear \\
+3 & $A\to B$ & $\{\mathrm{id}_A, \mathrm{fp}_A, \sigma_A\}$ & AEAD, $k_{A\to B}$, seq 0; both signatures over $H_2$ \\
+4 & $B\to A$ & $\{\mathrm{id}_B, \mathrm{fp}_B, \sigma_B\}$ & AEAD, $k_{B\to A}$, seq 0; both signatures over $H_2$ \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -210,7 +211,8 @@ per-link forward secrecy from ephemeral keys; integrity and strict ordering of
 every fabric message; per-direction keys from one transcript.
 \end{sloppypar}
 
-\emph{Does not give:} post-quantum \emph{identity} (Ed25519 is classical); a
+\emph{Does not give:} a second, non-lattice post-quantum signature family
+(ML-DSA-87 is module-lattice; Ed25519 is classical); a
 ratchet within a link (per-link ephemeral only, no post-compromise recovery);
 traffic-analysis resistance (sizes visible; no cover traffic); handshake
 anti-DoS (a responder spends a signature verification per connection); or
@@ -291,15 +293,18 @@ $\varepsilon=10^{-6}$ over repeat runs (the fabric is unseeded, so the draw
 moves); classical Eve $\bar S \approx 0.55$ \textsc{abort}; aligned Eve at
 $p=0.2$ is Bell-blind ($S \approx 2.84$) but carries QBER $\approx 20\%$ and
 certifies $0$ bits. \\
-\code{frodo1344-kat} & 6/6: reference KAT count 0 byte-for-byte (pk/sk/ct/ss)
-and implicit rejection equals $\mathrm{SHAKE256}(c \,\|\, s)$. \\
-\code{hybrid-suite} & 19/19: X448 + \mlkem{} + \frodo{} wrappers, combiner
-determinism, component/transcript sensitivity, label separation. \\
-\code{mesh-link --selftest} & 17/17: fixed tri-hybrid handshake, bilateral pin
-mismatch, replayed frame, tampered frame, no plaintext on the wire, inert legacy
-options, v1 / old-suite / 2-of-3 hello rejection, TOFU mismatch. \\
-\code{pq-posture} & 42/42: live suite metadata; fabric defaults to sealed; legacy
-lanes and HAWK banned from shipped code; claims and docs in sync. \\
+\code{frodo1344-kat} & 28/28: reference KAT counts 0--4 byte-for-byte, 20 random
+key exchanges, 20 tampered ciphertexts, implicit rejection equals
+$\mathrm{SHAKE256}(c \,\|\, s)$. \\
+\code{hybrid-suite} & 21/21: X448 + \mlkem{} + Ed25519 + ML-DSA-87 + \frodo{}
+wrappers, combiner determinism, component/transcript sensitivity, label separation. \\
+\code{mesh-link --selftest} & 23/23: fixed tri-hybrid handshake, hybrid
+Ed25519 + ML-DSA-87 identity with both signatures over the full transcript,
+identities encrypted inside the handshake, forged-signature rejection, bilateral
+pin mismatch, replayed/tampered frame, inert legacy options, v1/v2/old-suite/
+2-of-3 hello rejection, TOFU mismatch. \\
+\code{pq-posture} & 47/47: live suite and PQ-identity metadata; fabric defaults
+to sealed; legacy lanes and HAWK banned from shipped code; claims and docs in sync. \\
 \code{eshkol-ad} & 24/24: every derivative printed by the five vendored
 \code{.esk} modules matches an independent closed form or finite difference; the
 module's min-entropy bound and the gate's agree to $1.1\times10^{-16}$. \\
@@ -373,10 +378,10 @@ size~\cite{anthropic_hawk}, motivate reporting a lane instead of a label.
 node selfcheck.mjs                                  # 25 probes
 node node-tests/qkd-selfcheck.mjs                   # fabric + finite-key gate
 node node-tests/eshkol-ad.mjs                       # .esk AD vs closed forms
-node node-tests/frodo1344-kat.mjs                   # FrodoKEM-1344 KAT count 0
-node node-tests/hybrid-suite.mjs --selftest         # 19/19 primitives + combiner
-node node-tests/mesh-link.mjs --selftest            # 17/17 link properties
-node node-tests/pq-posture.mjs                      # posture + claims
+node node-tests/frodo1344-kat.mjs                   # FrodoKEM-1344 KAT counts 0–4 + random/tamper
+node node-tests/hybrid-suite.mjs --selftest         # 21/21 primitives + combiner
+node node-tests/mesh-link.mjs --selftest            # 23/23 link properties
+node node-tests/pq-posture.mjs                      # 47/47 posture + claims
 SECMESH_LINK_DIR=/tmp/links node-tests/qkd-selfcheck.mjs
 \end{verbatim}
 This paper is built with \code{tectonic secmesh-architecture.tex} (or

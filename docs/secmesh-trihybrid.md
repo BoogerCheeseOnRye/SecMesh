@@ -1,9 +1,10 @@
 # SecMesh-TriHybrid-v2 — sealed-link key agreement design
 
-Status: 2026-12-18. This document specifies the key-agreement and combiner used by
-`node-tests/mesh-link.mjs` (protocol v2). It replaces the earlier
-X25519 ⊕ ML-KEM-768 / HKDF-SHA256 link. Parameters are fixed; there is no
-negotiation, no fallback lane and no "flexible" parameter mode.
+Status: 2026-12-24 (link protocol v3). This document specifies the key-agreement,
+combiner and identity proof used by `node-tests/mesh-link.mjs` (protocol v3).
+It replaces the earlier X25519 ⊕ ML-KEM-768 / HKDF-SHA256 link and the v2
+cleartext-Ed25519 handshake. Parameters are fixed; there is no negotiation, no
+fallback lane and no "flexible" parameter mode.
 
 ## 1. Why this is deliberately not X25519MLKEM768
 
@@ -60,32 +61,48 @@ defaults set the security floor.
   implicit rejection. 32-byte shared secret; 21520-byte public key;
   21696-byte ciphertext; 43088-byte secret key (ephemeral, never leaves RAM).
 - Pure JavaScript (Node has no native FrodoKEM). Verified byte-for-byte against
-  the FrodoKEM team's reference KAT count 0 (`node-tests/frodo1344-kat.mjs`).
+  the FrodoKEM team's reference KAT counts 0–4 (`node-tests/frodo1344-kat.mjs`).
 
 ## 3. Handshake and transcript
 
-Protocol v2 carries three public components in the initiator flight:
+Protocol v3 carries three ephemeral public components in each clear flight and
+**no identity material or signatures in the clear**:
 
 ```
-A -> B: hello = { v: 2, suite: "SecMesh-TriHybrid-v2", name, role: "A", id,
+A -> B: hello = { v: 3, suite: "SecMesh-TriHybrid-v2", name, role: "A",
                   eph (X448 SPKI DER), mlkem (ML-KEM-1024 SPKI DER),
-                  frodo (FrodoKEM-1344 pk), nonce }, sig
-B -> A: b     = { v: 2, suite: "SecMesh-TriHybrid-v2", name, role: "B", id,
+                  frodo (FrodoKEM-1344 pk), nonce }
+B -> A: b     = { v: 3, suite: "SecMesh-TriHybrid-v2", name, role: "B",
                   eph (X448 SPKI DER), mlkemct (1568 B), frodoct (21696 B),
-                  nonce }, sig
+                  nonce }
 ```
 
 - `h1 = SHAKE256(32, "SecMesh-TriHybrid-v2|hello" || canon(hello))`
 - `h2 = SHAKE256(64, "SecMesh-TriHybrid-v2|transcript" || h1 || canon(b))`
 - Both `h1` and `h2` are hashed with explicit domain labels and length-prefixed
-  parts (`labeledHash` in `hybrid-suite.mjs`). `sig` is Ed25519 over the hash.
+  parts (`labeledHash` in `hybrid-suite.mjs`).
 - Every field length is checked exactly (X448 SPKI 68 B, ML-KEM-1024 SPKI
   1590 B, Frodo pk 21520 B, ML-KEM ct 1568 B, Frodo ct 21696 B); non-canonical
   base64 and malformed JSON are rejected.
 - A responder that strips any of the three components is rejected before any
-  key is derived. A legacy v1 or X25519MLKEM768 hello is rejected.
-- Key confirmation runs inside the sealed channel (AEAD-encrypted, pinned
-  fingerprint).
+  key is derived. A legacy v1, v2 or X25519MLKEM768 hello is rejected.
+- After the three secrets are combined, **key confirmation runs inside the
+  sealed channel**. Each side sends `{ op: "link-confirm", v: 3, suite, name,
+  fp, id: { ed25519 (SPKI DER), mlDsa87 (SPKI DER) }, sig: { ed25519,
+  mlDsa87 } }` as the first AEAD-encrypted frame. Identities therefore travel
+  only encrypted. Both signatures cover the same proof:
+  `proof = SHAKE256(64, "SecMesh-TriHybrid-v2|identity-proof" || h2)` (via
+  `labeledHash`). The receiver accepts a link only if (a) both public-key sizes
+  are exact and canonical, (b) `fp` equals `SHA256("SecMesh-Identity-v3|" ||
+  u32be(44) || ed25519Der || u32be(2614) || mlDsa87Der)` **and** any pinned
+  fingerprint, and (c) **both** the Ed25519 and ML-DSA-87 signatures over the
+  full transcript `h2` verify. A forged signature on either half fails the
+  handshake with `BAD_SIGNATURE`.
+- Because the identity keys are revealed inside the channel, the first two
+  flights are unauthenticated key agreement and authentication completes
+  before a link object is returned. An active attacker who replaces both
+  flights still cannot produce the peer's signatures over `h2`, so the link
+  fails at confirmation; no data can be sent on it first.
 
 ## 4. The combiner — exact specification
 
@@ -141,8 +158,11 @@ key_B2A = HKDF-SHA3-512(ikm = IKM, salt = h2,
 - **Forward secrecy:** all three key-agreement secrets are ephemeral per link.
 - **Downgrade resistance:** fixed suite/version check; no negotiation; no
   classical-only or ML-KEM-768 lane exists. Missing primitives fail closed.
-- **Identity:** Ed25519 over the transcript hash, pinned by fingerprint (TOFU or
-  out-of-band). Identity is still classical — see limits.
+- **Identity:** hybrid Ed25519 + ML-DSA-87 over the full transcript hash `h2`
+  inside the sealed channel; both signatures are mandatory. Fingerprint is
+  SHA-256 over both public keys, pinned by TOFU or out-of-band. A quantum
+  attacker must break Ed25519 (Shor) **and** ML-DSA-87 (module-lattice
+  assumption) to impersonate a peer.
 - **Transport:** ChaCha20-Poly1305, 64-bit counter nonce, `v2|frame|seq` AAD,
   strict next-counter (replay/reorder/tamper close the link).
 
@@ -156,6 +176,8 @@ key_B2A = HKDF-SHA3-512(ikm = IKM, salt = h2,
 | Handshake flight A→B (measured, JSON+base64 frames) | ~31.4 KB |
 | Handshake flight B→A (measured, JSON+base64 frames) | ~31.6 KB |
 | Total handshake wire traffic (measured) | ~63.0 KB |
+| Identity Ed25519 SPKI DER / signature | 44 / 64 |
+| Identity ML-DSA-87 SPKI DER / signature | 2614 / 4627 |
 | Traffic key / AEAD key | 32 bytes each direction |
 | Per-frame overhead | 4-byte length + 16-byte Poly1305 tag |
 
@@ -196,13 +218,16 @@ WebAssembly-accelerate without changing the wire format or combiner.
 - The handshake is a bespoke protocol inside a demo bundle and has not had
   external cryptographic review. Prefer WireGuard/Noise with the same primitive
   suite for production; this repo documents the construction so it can be
-  reviewed.
+  reviewed. A reviewer should focus on the unauthenticated-first KEX followed
+  by encrypted identity exchange, the implicit-rejection code in `frodo1344.mjs`,
+  and the pure-JS constant-time limits. A non-lattice backup (HQC) is queued
+  until its standard is final — see `docs/secmesh-pq-posture.md` §6.
 
 ## 9. Verification commands
 
 ```bash
-node node-tests/frodo1344-kat.mjs        # reference KAT count 0 + implicit rejection
-node node-tests/hybrid-suite.mjs --selftest  # primitives + combiner properties
-node node-tests/mesh-link.mjs --selftest     # 17/17: fixed suite, pins, replay/tamper, downgrade rejection
+node node-tests/frodo1344-kat.mjs        # reference KAT counts 0–4 + random/tamper + implicit rejection
+node node-tests/hybrid-suite.mjs --selftest  # primitives + combiner properties (21/21)
+node node-tests/mesh-link.mjs --selftest     # 23/23: fixed suite, PQ identity, pins, replay/tamper, downgrade rejection
 node node-tests/pq-posture.mjs               # posture gate (no fallback, no HAWK, docs in sync)
 ```

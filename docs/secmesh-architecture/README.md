@@ -11,9 +11,9 @@ tectonic secmesh-architecture.tex        # → secmesh-architecture.pdf
 ```
 
 The built PDF is committed alongside the source. Note: the PDF is from
-2026-11-30 and was **not rebuilt** after the 2026-12-18 SecMesh-TriHybrid-v2
-text update (no TeX tool was available in that workspace); rebuild it with the
-command above.
+2026-11-30 and was **not rebuilt** after the 2026-12-18 SecMesh-TriHybrid-v2 or
+2026-12-24 protocol-v3 (hybrid Ed25519 + ML-DSA-87 identity) text updates (no TeX
+tool was available in those workspaces); rebuild it with the command above.
 
 ## What it covers
 
@@ -49,7 +49,7 @@ node node-tests/pq-posture.mjs
 ```
 
 `selfcheck` runs 25 probes (including `frodo1344-kat` and `hybrid-suite`) and
-`mesh-link --selftest` reports 17/17. The one long-standing red was a fixture bug
+`mesh-link --selftest` reports 23/23 in link protocol v3. The one long-standing red was a fixture bug
 in `agent-pen`: the bench ran a single peer while `seedRound` correctly refuses
 to pair fewer than two. The assertion now requires that documented 409 refusal
 and adds separate unsigned/forged seed checks, so the signed-control path is

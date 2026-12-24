@@ -32,9 +32,9 @@ aarkanum-test/
 │   ├── mesh-control.mjs  → raw baseline: same listening surface, no defense ("system NOT running")
 │   ├── hybrid-suite.mjs → SecMesh-TriHybrid-v2: X448⊕ML-KEM-1024⊕FrodoKEM-1344-SHAKE + SHAKE256/HKDF-SHA3-512 combiner
 │   ├── frodo1344.mjs    → pure-JS salted ISO FrodoKEM-1344-SHAKE (unstructured-LWE hedge)
-│   ├── frodo1344-kat.mjs→ FrodoKEM-1344-SHAKE reference KAT count 0 + implicit rejection
-│   ├── mesh-link.mjs    → sealed fabric link (v2): Ed25519 identity + fixed tri-hybrid suite, AEAD frames, pinning
-│   ├── pq-posture.mjs   → crypto-posture gate: tri-hybrid suite, no fallback, no HAWK, claims tied to code
+│   ├── frodo1344-kat.mjs→ FrodoKEM-1344-SHAKE reference KAT counts 0–4 + random/tamper + implicit rejection
+│   ├── mesh-link.mjs    → sealed fabric link (v3): hybrid Ed25519+ML-DSA-87 identity (encrypted in-handshake) + fixed tri-hybrid suite, AEAD frames, pinning
+│   ├── pq-posture.mjs   → crypto-posture gate: tri-hybrid suite, PQ identity, no fallback, no HAWK, claims tied to code
 │   ├── eshkol/          → 5 vendored Eshkol v1.3.6 AD modules (.esk) + NOTICE (Apache-2.0, PQSI)
 │   ├── eshkol-ad-runtime.mjs → portable forward-mode dual-number evaluator for those modules
 │   ├── eshkol-ad.mjs    → AD cross-check: .esk derivatives vs closed forms vs the gate's entropy bound
@@ -393,10 +393,10 @@ node qkd-selfcheck.mjs  # 4-node entanglement fabric (E91): pairwise Bell-CHSH +
 node cluster-coverage-test.mjs # LIVE cluster sweep (read-only): supervisor + every peer /e91 — ghost/orphan + identity invariant (needs the supervisor up)
 node agent-pen.mjs      # agentic autonomy pen bench: rogue impostor + control-API abuse + /e91 fuzz + forged-telemetry rejection
 node tls-hybrid.mjs     # PQ-hybrid TLS gate: AEAD+PFS-only floor, TLSv1.2 downgrade rejection, X25519MLKEM768 negotiable
-node frodo1344-kat.mjs  # FrodoKEM-1344-SHAKE reference KAT count 0 + implicit rejection
+node frodo1344-kat.mjs  # FrodoKEM-1344-SHAKE reference KAT counts 0–4 + random/tamper + implicit rejection
 node hybrid-suite.mjs --selftest  # TriHybrid primitives + combiner properties
-node mesh-link.mjs --selftest  # sealed link v2: tri-hybrid handshake, pins, replay/tamper/downgrade rejected, no plaintext
-node pq-posture.mjs     # crypto posture: fixed tri-hybrid suite, no fallback, no HAWK, claims/docs in sync
+node mesh-link.mjs --selftest  # sealed link v3: hybrid PQ identity, tri-hybrid handshake, pins, replay/tamper/downgrade rejected, no plaintext
+node pq-posture.mjs     # crypto posture: fixed tri-hybrid suite, PQ identity, no fallback, no HAWK, claims/docs in sync
 node eshkol-ad.mjs      # Eshkol AD cross-check: 5 vendored .esk modules vs closed forms + gate entropy
 node sweep-novel.mjs    # novel-vector sweep: 3 unseen attack shapes (jittered flood / overdrive / telegr) — behavior repels more than baseline
 ```
@@ -426,10 +426,10 @@ wiring (handlers, MRI maps, beam physics, feeder, deploy pipeline) with zero GUI
 | `qkd-selfcheck.mjs` | 4-node entanglement fabric (E91): pairwise Bell-CHSH + conference key + Eve abort + stealth-Eve leak probe |
 | `agent-pen.mjs` | agentic autonomy pen bench: rogue-port impostor + control-API abuse + /e91 fuzz + forged-telemetry rejection vs peer-supervisor (54/54 invariants held) |
 | `tls-hybrid.mjs` | PQ-hybrid TLS gate: AEAD+PFS-only floor, TLSv1.2 downgrade rejection, X25519MLKEM768 hybrid loopback negotiable |
-| `frodo1344-kat.mjs` | **FrodoKEM-1344-SHAKE KAT**: official NIST AES-256 CTR_DRBG seed → reference KAT count 0 (pk/sk/ct/ss SHA-256 digests) and implicit rejection equals SHAKE256(ct ‖ s) (6/6) |
-| `hybrid-suite.mjs` | **SecMesh-TriHybrid-v2**: X448 + ML-KEM-1024 + FrodoKEM-1344-SHAKE wrappers, SHAKE256 + HKDF-SHA3-512 combiner, domain separation, component sensitivity and size checks (19/19) |
-| `mesh-link.mjs` | **sealed fabric link (v2)**: ephemeral X448 ⊕ ML-KEM-1024 ⊕ FrodoKEM-1344-SHAKE key agreement (fixed suite, no fallback), Ed25519 identity signed over the transcript, SHAKE256 + HKDF-SHA3-512 per-direction keys, ChaCha20-Poly1305 frames with a strict counter. 17/17: wrong pin (both sides), replayed frame, tampered frame, plaintext-on-wire, inert legacy `allowPq`/`requirePq`, legacy v1 / X25519MLKEM768 suite rejected, 2-of-3 hello rejected, TOFU refuses a changed key |
-| `pq-posture.mjs` | **crypto-posture gate**: a live handshake reports `SecMesh-TriHybrid-v2`, ~224-bit classical floor, Category 5 and the FrodoKEM hedge; legacy lanes are banned from link code; `entangle-peer` defaults to sealed links and publishes the suite/capabilities; shipped code contains no HAWK; docs and pitchdeck name the triple hybrid and never drift back to an unqualified "PQ capable" |
+| `frodo1344-kat.mjs` | **FrodoKEM-1344-SHAKE KAT**: official NIST AES-256 CTR_DRBG seeds → reference KAT counts 0–4 (pk/sk/ct/ss SHA-256 digests), 20 random key exchanges, 20 tampered ciphertexts, and implicit rejection equals SHAKE256(ct ‖ s) (28/28) |
+| `hybrid-suite.mjs` | **SecMesh-TriHybrid-v2**: X448 + ML-KEM-1024 + Ed25519 + ML-DSA-87 + FrodoKEM-1344-SHAKE wrappers, SHAKE256 + HKDF-SHA3-512 combiner, domain separation, component sensitivity and size checks (21/21) |
+| `mesh-link.mjs` | **sealed fabric link (v3)**: ephemeral X448 ⊕ ML-KEM-1024 ⊕ FrodoKEM-1344-SHAKE key agreement (fixed suite, no fallback), hybrid **Ed25519 + ML-DSA-87** identity exchanged only inside the sealed channel with both sides signing the full transcript `h2`, SHAKE256 + HKDF-SHA3-512 per-direction keys, ChaCha20-Poly1305 frames with a strict counter. 23/23: PQ identity metadata, wrong pin (both sides), replayed frame, tampered frame, plaintext-on-wire, identities/signatures never in the clear, forged Ed25519/ML-DSA-87 signatures rejected, inert legacy `allowPq`/`requirePq`, legacy v1/v2 / X25519MLKEM768 suite rejected, 2-of-3 hello rejected, TOFU refuses a changed key |
+| `pq-posture.mjs` | **crypto-posture gate**: a live handshake reports `SecMesh-TriHybrid-v2`, ~224-bit classical floor, Category 5, the FrodoKEM hedge and a hybrid Ed25519 + ML-DSA-87 identity; legacy lanes are banned from link code; `entangle-peer` defaults to sealed links and publishes the suite/identity/capabilities; shipped code contains no HAWK; docs and pitchdeck name the triple hybrid and never drift back to an unqualified "PQ capable" |
 | `eshkol-ad.mjs` | **AD cross-check**: the five vendored Eshkol `.esk` modules are evaluated and every printed derivative must match an independently written closed form (or a finite difference of the same function) within a stated tolerance — and the `.esk` min-entropy bound must equal the finite-key gate's, because a second implementation is only worth running if it can disagree |
 | `sweep-novel.mjs` | novel-vector sweep: 3 unseen attack shapes (jittered flood / overdrive / telegr) — behavior repels more than baseline |
 
@@ -441,20 +441,24 @@ truth and carries the **SecMesh-TriHybrid-v2** link suite; [`CHANGELOG.md`](CHAN
 records what changed, and [`releases/README.md`](releases/README.md) has the build
 rules. Run `node selfcheck.mjs` on this tree for the current probe count.
 
-## Crypto posture (2026-12-18)
+## Crypto posture (2026-12-24)
 
 The fabric used to speak cleartext newline JSON on an open port. Every link is now
-a sealed channel (`node-tests/mesh-link.mjs`, protocol v2) with **one fixed suite,
-no negotiation and no fallback**: Ed25519 identity pinned by fingerprint;
+a sealed channel (`node-tests/mesh-link.mjs`, protocol v3) with **one fixed suite,
+no negotiation and no fallback**: a hybrid **Ed25519 + ML-DSA-87** identity pinned
+by a fingerprint over both keys, with both keys and both signatures sent only
+inside the sealed channel (no identity material in the clear); each side signs
+the full transcript hash `h2` and **both** signatures must verify. Key agreement is
 ephemeral **X448 (~224-bit) ⊕ ML-KEM-1024 (NIST Category 5) ⊕
-FrodoKEM-1344-SHAKE (unstructured LWE)** key agreement; a **SHAKE256** combiner
+FrodoKEM-1344-SHAKE (unstructured LWE)**; a **SHAKE256** combiner
 over length-prefixed labelled secrets and the transcript, then **HKDF-SHA3-512**
 with directional info strings into separate per-direction 32-byte keys; and
 ChaCha20-Poly1305 frames whose sequence number is in the AAD — replay, reorder
 and tamper close the link. The final key stays secure if **any one** of the three
 components holds: an attacker must break all three (at least two breaks are never
-enough). Missing X448 or ML-KEM-1024 fails closed (`SUITE_UNAVAILABLE`); the old
-X25519 ⊕ ML-KEM-768 / v1 suite is rejected. The exact combiner, parameters, sizes
+enough). Missing X448, ML-KEM-1024, Ed25519 or ML-DSA-87 fails closed
+(`SUITE_UNAVAILABLE`); the old X25519 ⊕ ML-KEM-768 / v1 suite and the v2
+cleartext-identity handshake are rejected. The exact combiner, parameters, sizes
 and measured timings are in [`docs/secmesh-trihybrid.md`](docs/secmesh-trihybrid.md).
 
 Why this is deliberately not X25519MLKEM768: that group is the internet default
@@ -469,15 +473,16 @@ the weaker X25519 / ML-KEM-768 lane entirely, add an unstructured-lattice hedge
 whose effective key size Anthropic halved in July 2026 — appears nowhere in
 shipped code, and the posture gate enforces that.
 
-Full assumption stack, the external results, and the known gaps (TOFU first
-contact, the still-published per-link key on `/e91`, classical Ed25519 identity,
+Full assumption stack, the external results, the 2026-12-23 measurement follow-up
+(external review still open, HQC queued until its standard is final), and the
+known gaps (TOFU first contact, the still-published per-link key on `/e91`,
 pure-JS Frodo constant-time limits):
 [`docs/secmesh-pq-posture.md`](docs/secmesh-pq-posture.md).
 
 ```bash
-node node-tests/frodo1344-kat.mjs            # KAT count 0
-node node-tests/hybrid-suite.mjs --selftest  # combiner + primitives (19/19)
-node node-tests/mesh-link.mjs --selftest     # sealed link v2 (17/17)
+node node-tests/frodo1344-kat.mjs            # KAT counts 0–4 + random/tamper (28/28)
+node node-tests/hybrid-suite.mjs --selftest  # combiner + primitives (21/21)
+node node-tests/mesh-link.mjs --selftest     # sealed link v3: PQ identity, pins, downgrade (23/23)
 node node-tests/pq-posture.mjs               # posture gate
 ```
 
