@@ -2874,8 +2874,10 @@ async function pollQkd(){
   out.aborts = aborts.length;
   out.avgChsh = honest.length ? honest.reduce((s, l) => s + (l.chsh || 0), 0) / honest.length : 0;
   out.bits = honest.reduce((s, l) => s + (l.keyBits || 0), 0);
-  const keys = honest.filter(l => l.key).map(l => l.key).sort();
-  out.conference = keys.length ? await sha256hex(keys.join('|')) : null;
+  // /e91 no longer publishes per-link key material, so a remote peer fabric
+  // cannot derive a conference key from the status endpoint. The in-browser
+  // simulator still shows its own local conference key (out.sim path).
+  out.conference = null;
   if (!out.links.length && qkState && qkState.links.length && Date.now() - qkLastGood < 20000){
     // keep the last-known fabric on the globe through a transient hiccup (e.g. a
     // heavy self-test window) — but RE-SOLVE it with the fresh upMap so a peer
@@ -2931,7 +2933,7 @@ function refreshQkDeck(){
     : (qkArmed ? (qkState.peers + ' peers · ' + qkState.links.length + ' links · r' + qkRound) : 'cluster off');
   $('dvQkEve').textContent = qkState.aborts + ' aborts';
   $('qkEve').className = 'pad' + (qkEveArmed ? ' active' : '');
-  $('dvQkMesh').textContent = qkState.conference ? qkState.conference.slice(0, 12) + '…' : (qkState.links.length ? '— no honest links' : '—');
+  $('dvQkMesh').textContent = qkState.conference ? qkState.conference.slice(0, 12) + '…' : (qkState.links.length ? '— not published' : '—');
   $('qkMesh').className = 'pad' + (qkState.conference ? ' active' : ' cold');
   renderQkTelemetry(qkState);
   const dh = document.getElementById('deckHead');
@@ -3574,7 +3576,7 @@ function ensureHpPanes(){
     '<div class="hp-sec">the bits, in plain English</div>' +
     '<ul class="hp-facts">' +
     '<li><b>raw harvest:</b> each round both peers pick a random measurement base from {0,1,2} — they agree ~<b>1/9</b> of the time. Aligned rounds are noise-free, so you harvest ≈ <b>n/9</b> raw bits per link (3000r ≈ 330, 20000r ≈ 2200). This number grows with the bench length.</li>' +
-    '<li><b>the secret you actually get:</b> a SHA-256 hash of those raw bits — one string, <b>always exactly 256 bits</b> (64 hex chars), no matter how few or many rounds. That is the key shown in each link row.</li>' +
+    '<li><b>the secret you actually get:</b> in the in-browser simulator, a SHA-256 hash of those raw bits — one string, <b>always exactly 256 bits</b> (64 hex chars) — shown in each simulated link row. Live peer <code>/e91</code> endpoints no longer publish per-link key material; they report only S, verdict, bit counts and fingerprints.</li>' +
     '<li><b>honesty proof:</b> Bell-CHSH <b>S</b> — honest links hold S ≈ 2.83 &gt; 2; an eavesdropper forces S &lt; 2 and the key <b>aborts</b> (red).</li>' +
     '<li><b>⟳ bench N</b> re-runs every link the peers drive at your length — more rounds ⇒ more <i>raw</i> bits; the secret stays 256 b. <b>⚠</b> in the telemetry = raw yield under 75% of n/9.</li>' +
     '</ul>' +
@@ -3593,7 +3595,7 @@ function ensureHpPanes(){
     '</ul>' +
     '<div class="hp-sec">fabric settings</div>' +
     '<ul class="hp-facts">' +
-    '<li><b>Entangle</b> — arm the pairwise E91 fabric (also <kbd>e</kbd>); <b>rotate keys</b> re-derives (<kbd>k</kbd>); <b>mesh key</b> shows the conference key (<kbd>m</kbd>); <b>eve</b> watches for eavesdroppers on every link (<kbd>v</kbd>).</li>' +
+    '<li><b>Entangle</b> — arm the pairwise E91 fabric (also <kbd>e</kbd>); <b>rotate keys</b> re-derives (<kbd>k</kbd>); <b>mesh key</b> shows the conference key in the built-in simulator (<kbd>m</kbd>) — live peers show “not published”, since <code>/e91</code> no longer carries key material; <b>eve</b> watches for eavesdroppers on every link (<kbd>v</kbd>).</li>' +
     '<li><b>⟳ bench + rounds</b> — ramp the per-link round count 100…100000; the raw harvest grows as n/9, S̄ is length-independent, and the shared secret stays SHA-256 = 256 b.</li>' +
     '<li><b>ⓘ bits</b> is a permanent line under the bench row — the n/9 truth is always one glance away.</li>' +
     '</ul>' +
@@ -3620,7 +3622,7 @@ function ensureHpPanes(){
     '<ul class="hp-facts">' +
     '<li>each peer runs a <code>/e91</code> status server — <code>{up, name, node, fabric, entangle, control, links:[…]}</code>;</li>' +
     '<li>the console polls every URL, keeps one record per link (prefers the initiator·A role), and renders it green/red;</li>' +
-    '<li>mesh key = SHA-256 over the sorted honest keys — a single conference key across all peers;</li>' +
+    '<li>mesh key (in-browser simulator only) = SHA-256 over the sorted honest keys; live peers do not publish keys, so the deployed fabric shows “not published”;</li>' +
     '<li>link ids parse as <code>node-X-node-Y</code> even with hyphenated names like <code>node-0-tablet</code>.</li>' +
     '</ul>' +
     '<div class="hp-sec">bench route</div>' +

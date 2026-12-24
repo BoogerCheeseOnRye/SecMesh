@@ -504,8 +504,12 @@ mesh: **N peers → n(n−1)/2 links** — nothing is fixed at "four"; add a nod
 mesh re-wires itself.
 
 ```
-# peers on your LAN (Termux, no adb needed) — run the peer once on EACH phone:
-node node-tests/entangle-peer.mjs --name node-0 --entangle 7200 --control 7300 --status 7301
+# peers on your LAN (Termux, no adb needed) — run the peer once on EACH phone.
+# Status and control bind to 127.0.0.1 by default; on a trusted LAN add both
+# --*-host 0.0.0.0 flags so the coordinator / console can reach them remotely
+# (the /e91 and /bench HTTP endpoints never carry key material):
+node node-tests/entangle-peer.mjs --name node-0 --entangle 7200 --control 7300 --status 7301 \
+  --control-host 0.0.0.0 --status-host 0.0.0.0
 
 # then from any control node coordinate every link concurrently (async full mesh):
 node node-tests/qkd-cluster.mjs \

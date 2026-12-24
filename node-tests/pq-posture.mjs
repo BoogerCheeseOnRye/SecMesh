@@ -4,9 +4,9 @@
  * and no fallback lane. This probe holds that posture in place:
  *
  *   1. runtime capability   — X448 + ML-KEM-1024 + Ed25519 + ML-DSA-87 +
- *                             ChaCha20-Poly1305 + SHAKE256/128 + HKDF-SHA3-512
- *                             must all exist; the pure-JS FrodoKEM-1344-SHAKE is
- *                             always present
+ *                             SLH-DSA-SHA2-256f + ChaCha20-Poly1305 +
+ *                             SHAKE256/128 + HKDF-SHA3-512 must all exist; the
+ *                             pure-JS FrodoKEM-1344-SHAKE is always present
  *   2. live link            — a real handshake reports suite, kex, classical floor
  *                             (~224-bit), PQ category 5 and the Frodo hedge
  *   3. rigidity             — old allowPq/requirePq flags are inert; no quoted
@@ -78,22 +78,24 @@ async function liveLink(initiatorOpts = {}, responderOpts = {}){
 
 const caps = capabilities();
 console.log('pq-posture — node ' + process.version +
-  ' · x448=' + caps.x448 + ' mlkem1024=' + caps.mlkem1024 + ' mlDsa87=' + caps.mlDsa87 + ' frodo=' + caps.frodokem);
+  ' · x448=' + caps.x448 + ' mlkem1024=' + caps.mlkem1024 + ' mlDsa87=' + caps.mlDsa87 +
+  ' slhDsa256f=' + caps.slhDsa256f + ' frodo=' + caps.frodokem);
 
 /* 1. runtime capability — all mandatory, no fallback fields */
 check(caps.x448, 'X448 available');
 check(caps.mlkem1024, 'ML-KEM-1024 available (NIST Category 5)');
 check(caps.frodokem, 'FrodoKEM-1344-SHAKE available (pure-JS unstructured LWE)');
 check(caps.ed25519, 'Ed25519 available (classical half of the hybrid identity)');
-check(caps.mlDsa87, 'ML-DSA-87 available (post-quantum half of the hybrid identity, FIPS 204)');
+check(caps.mlDsa87, 'ML-DSA-87 available (module-lattice half of the hybrid identity, FIPS 204)');
+check(caps.slhDsa256f, 'SLH-DSA-SHA2-256f available (hash-based identity half, FIPS 205)');
 check(caps.chacha20Poly1305, 'ChaCha20-Poly1305 available');
 check(caps.shake256 && caps.shake128, 'SHAKE256 + SHAKE128 available');
 check(caps.hkdfSha3_512, 'HKDF-SHA3-512 available');
 check(caps.available, 'full TriHybrid suite available on this runtime');
 check(!('x25519' in caps) && !('mlkem' in caps), 'capability surface exposes no X25519 / ML-KEM-768 lane');
-check(LINK_VERSION === 3 && SUITE_ID === 'SecMesh-TriHybrid-v2' && KEM_TYPE === 'ml-kem-1024' &&
-      IDENTITY_SCHEME === 'ed25519+ml-dsa-87',
-  'fixed suite/identity constants: v3 / SecMesh-TriHybrid-v2 / ml-kem-1024 / ed25519+ml-dsa-87');
+check(LINK_VERSION === 4 && SUITE_ID === 'SecMesh-TriHybrid-v2' && KEM_TYPE === 'ml-kem-1024' &&
+      IDENTITY_SCHEME === 'ed25519+ml-dsa-87+slh-dsa-sha2-256f',
+  'fixed suite/identity constants: v4 / SecMesh-TriHybrid-v2 / ml-kem-1024 / ed25519+ml-dsa-87+slh-dsa-sha2-256f');
 
 /* 2. live link suite reporting */
 const live = await liveLink();
@@ -103,7 +105,7 @@ check(live.meta.pq === true && live.meta.classicalBits === 224 && live.meta.pqCa
   'live handshake reports pq=true · classical floor ~224-bit · PQ Category 5');
 check(/FrodoKEM-1344-SHAKE/.test(live.meta.hedge || ''), 'live handshake reports the FrodoKEM-1344-SHAKE hedge');
 check(live.meta.identity === IDENTITY_SCHEME && live.meta.pqIdentity === true,
-  'live handshake reports a hybrid post-quantum identity (Ed25519 + ML-DSA-87)');
+  'live handshake reports a hybrid identity (Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f)');
 check(live.meta.cipher === 'chacha20-poly1305', 'live link seals with ChaCha20-Poly1305');
 live.close();
 
@@ -128,9 +130,13 @@ live.close();
         /SUITE_MISMATCH/.test(read('node-tests/mesh-link.mjs')),
     'link layer fails closed with SUITE_UNAVAILABLE / SUITE_MISMATCH');
   check(/ml-dsa-87/.test(read('node-tests/mesh-link.mjs')) &&
+        /slh-dsa-sha2-256f/.test(read('node-tests/mesh-link.mjs')) &&
         /identity-proof/.test(read('node-tests/mesh-link.mjs')) &&
         /ID_PROOF_DOMAIN/.test(read('node-tests/mesh-link.mjs')),
-    'link identity requires ML-DSA-87 and signs a domain-separated identity proof');
+    'link identity requires ML-DSA-87 + SLH-DSA-SHA2-256f and signs a domain-separated identity proof');
+  check(/peerRole/.test(read('node-tests/mesh-link.mjs')) && /ownFp/.test(read('node-tests/mesh-link.mjs')) &&
+        /SELF_LINK/.test(read('node-tests/mesh-link.mjs')),
+    'identity proof is bound to role + both fingerprints, and a self-fingerprint peer is refused');
   check(!/allowPq\s*=|requirePq\s*=/.test(read('node-tests/entangle-peer.mjs')) &&
         !/arg\('allow-pq'/.test(read('node-tests/entangle-peer.mjs')),
     'entangle-peer exposes no allow-pq / require-pq option');
@@ -142,8 +148,15 @@ live.close();
   check(peer.includes("from './mesh-link.mjs'"), 'entangle-peer imports the sealed link layer');
   check(/const SEALED = arg\('sealed', '1'\) !== '0'/.test(peer), 'sealed links are ON by default in entangle-peer');
   check(peer.includes('identityFp') && peer.includes('runtimeMlKem1024') && peer.includes('runtimeX448') &&
-        peer.includes('runtimeMlDsa87') && peer.includes('SUITE_ID') && peer.includes("mode:"),
-    'peer status publishes identity, fixed suite, runtime capabilities (incl. ML-DSA-87) and link mode');
+        peer.includes('runtimeMlDsa87') && peer.includes('runtimeSlhDsa256f') && peer.includes('SUITE_ID') && peer.includes("mode:"),
+    'peer status publishes identity, fixed suite, runtime capabilities (incl. ML-DSA-87 + SLH-DSA) and link mode');
+  check(!/key\s*:\s*l\.key\b/.test(peer) && !/out\.push\(\{[^\n]*key\s*:\s*r\.key\b/.test(peer),
+    'entangle-peer /e91 and /bench HTTP responses omit per-link key material');
+  check(/const STATUS_HOST = arg\('status-host', '127\.0\.0\.1'\)/.test(peer) &&
+        /\.listen\(P_STA, STATUS_HOST/.test(peer) &&
+        /const CONTROL_HOST = arg\('control-host', '127\.0\.0\.1'\)/.test(peer) &&
+        /\.listen\(P_CTL, CONTROL_HOST/.test(peer),
+    'entangle-peer binds /e91 status and the key-bearing control channel to loopback (127.0.0.1) by default');
   check(peer.includes('enforcePin'), 'peer pins the authenticated fingerprint (explicit or TOFU)');
   const qkd = read('node-tests/entangle-qkd.mjs');
   check(/import \{ createHash, randomInt \}/.test(qkd), 'E91 key bits come from the CSPRNG (randomInt), never Math.random');
@@ -178,8 +191,10 @@ live.close();
       ['power-of-two', 'names the lattice family (power-of-two cyclotomic)'],
       ['no practical attack', 'states there is no practical attack on deployed algorithms'],
       ['ML-KEM-1024', 'names the deployed ML-KEM parameter set'],
-      ['ML-DSA-87', 'names the post-quantum identity signature (FIPS 204)'],
+      ['ML-DSA-87', 'names the module-lattice identity signature (FIPS 204)'],
+      ['SLH-DSA-SHA2-256f', 'names the hash-based identity signature (FIPS 205)'],
       ['encrypted inside the sealed channel', 'records that identities travel encrypted'],
+      ['responder-first', 'records the responder-first identity reveal'],
       ['X448', 'names the classical component'],
       ['FrodoKEM-1344-SHAKE', 'names the unstructured-lattice hedge'],
       ['SHAKE256', 'names the combiner KDF'],

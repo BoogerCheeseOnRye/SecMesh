@@ -44,7 +44,7 @@ const PROBES = [
   ['tls-hybrid.mjs', 'PQ-hybrid TLS gate: AEAD+PFS-only floor, TLSv1.2 downgrade rejection, X25519MLKEM768 hybrid loopback negotiable', []],
   ['frodo1344-kat.mjs', 'FrodoKEM-1344-SHAKE reference KAT counts 0–4 + random/tamper + implicit rejection', []],
   ['hybrid-suite.mjs', 'SecMesh-TriHybrid-v2 primitives + SHAKE256/HKDF-SHA3-512 combiner properties', ['--selftest']],
-  ['mesh-link.mjs', 'sealed fabric link: fixed X448+ML-KEM-1024+FrodoKEM-1344-SHAKE suite, no fallback, hybrid Ed25519+ML-DSA-87 identity (encrypted in-handshake), AEAD frames (replay/tamper/MITM rejected)', ['--selftest']],
+  ['mesh-link.mjs', 'sealed fabric link: fixed X448+ML-KEM-1024+FrodoKEM-1344-SHAKE suite, no fallback, hybrid Ed25519+ML-DSA-87+SLH-DSA identity (encrypted, responder-first, role/fingerprint-bound proof), AEAD frames (replay/tamper/MITM rejected)', ['--selftest']],
   ['pq-posture.mjs', 'crypto-posture gate: tri-hybrid suite reported, no legacy lanes, no HAWK in shipped code, claims tied to docs', []],
   ['eshkol-ad.mjs', 'Eshkol AD cross-check: 5 vendored .esk modules vs closed forms, and .esk entropy == gate entropy', []],
   ['sweep-novel.mjs', 'novel-vector sweep: 3 unseen attack shapes (jittered flood / overdrive / telegr) — behavior repels more than baseline', ['--scale', '0.3']],
