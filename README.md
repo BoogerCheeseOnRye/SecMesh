@@ -593,6 +593,12 @@ python -m twine check dist/*
 python -m unittest discover -s tests -v
 ```
 
+## Credits
+
+The five Eshkol automatic-differentiation modules in `node-tests/eshkol/` and the portable evaluator `node-tests/eshkol-ad-runtime.mjs` are vendored from [SecMesh-PQSI](https://github.com/0thernes/secmesh-pqsi) by Alexander S. Donahue ([0thernes](https://github.com/0thernes)), Apache-2.0, copyright (c) 2026 Alexander S. Donahue. See [`node-tests/eshkol/NOTICE.md`](node-tests/eshkol/NOTICE.md). The Eshkol language itself is by [tsotchke](https://github.com/tsotchke/eshkol) (MIT) and is not vendored here.
+
+*Eshkol as a Differentiable Numerics Layer for a Quantum-Secured Mesh*, listed under Papers above, is by Aarkanum Laboratories (BoogerCheeseOnRye). It is a reading of the Eshkol language paper and of Donahue's five modules, and it cites his SecMesh-PQSI work.
+
 ## License
 
 MIT. See [`LICENSE`](LICENSE).
