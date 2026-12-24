@@ -30,8 +30,9 @@ discussed separately: a self-stabilizing health field that replaces rules with
 proportional, local response; a simulated E91 entanglement fabric whose verdict
 is a finite-key stopping rule rather than a bare Bell threshold; and --- as of
 this revision --- a sealed transport that authenticates every fabric link with a
-pinned hybrid Ed25519 + ML-DSA-87 identity (exchanged encrypted; both sides
-sign the full transcript) and agrees keys with an ephemeral $\xdd \oplus \mlkem{}
+pinned hybrid Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f identity (exchanged
+encrypted, responder-first; proof bound to role, both fingerprints and the full
+transcript) and agrees keys with an ephemeral $\xdd \oplus \mlkem{}
 \oplus \frodo{}$ triple hybrid: SHAKE256 over labelled, length-prefixed secrets
 and the transcript, then HKDF-SHA3-512 with directional info strings. The suite
 is fixed --- no negotiation, no fallback, no ML-KEM-768 or X25519 lane. We
@@ -146,7 +147,8 @@ that the E91 simulator is photonic device-independent QKD.
 \subsection{Handshake}
 
 Let $A$ be the dialler and $B$ the acceptor. Each holds a long-term hybrid
-Ed25519 + ML-DSA-87 identity. Per link, $A$ generates an ephemeral X448 key pair, an ephemeral
+Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f identity. Per link, $A$ generates an
+ephemeral X448 key pair, an ephemeral
 \mlkem{} key pair and an ephemeral \frodo{} key pair; $B$ generates an ephemeral
 X448 pair and encapsulates to both KEM public keys. All three components and the
 suite identifier \code{SecMesh-TriHybrid-v2} are mandatory. Transcripts are hashed
@@ -160,8 +162,10 @@ identical bytes.
 \midrule
 1 & $A\to B$ & $\{\text{name}_A, e_A, \mathrm{kem}_A, \mathrm{fro}_A, n_A\}$ & no identity in the clear \\
 2 & $B\to A$ & $\{\text{name}_B, e_B, c_{\text{kem}}, c_{\text{fro}}, n_B\}$ & no identity in the clear \\
-3 & $A\to B$ & $\{\mathrm{id}_A, \mathrm{fp}_A, \sigma_A\}$ & AEAD, $k_{A\to B}$, seq 0; both signatures over $H_2$ \\
-4 & $B\to A$ & $\{\mathrm{id}_B, \mathrm{fp}_B, \sigma_B\}$ & AEAD, $k_{B\to A}$, seq 0; both signatures over $H_2$ \\
+3 & $B\to A$ & $\{\mathrm{id}_B, \mathrm{fp}_B\}$ (link-id) & AEAD, $k_{B\to A}$, seq 0; responder reveals first \\
+4 & $A\to B$ & $\{\mathrm{id}_A, \mathrm{fp}_A\}$ (link-id) & AEAD, $k_{A\to B}$, seq 0; sent only after $A$ verifies $B$ and its pin \\
+5 & $A\to B$ & $\{\mathrm{role}, \mathrm{fp}_A, \mathrm{fp}_B, \sigma_A\}$ & AEAD; Ed25519 + ML-DSA-87 + SLH-DSA over role, both fingerprints, $H_2$ \\
+6 & $B\to A$ & $\{\mathrm{role}, \mathrm{fp}_B, \mathrm{fp}_A, \sigma_B\}$ & AEAD; same proof from $B$; self-fingerprint refused \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -211,8 +215,10 @@ per-link forward secrecy from ephemeral keys; integrity and strict ordering of
 every fabric message; per-direction keys from one transcript.
 \end{sloppypar}
 
-\emph{Does not give:} a second, non-lattice post-quantum signature family
-(ML-DSA-87 is module-lattice; Ed25519 is classical); a
+\emph{Does not give:} identity privacy against an active attacker who
+completes the key exchange with a TOFU peer (the responder always reveals its
+identity; an initiator with a pinned responder reveals only after the pin
+checks); a
 ratchet within a link (per-link ephemeral only, no post-compromise recovery);
 traffic-analysis resistance (sizes visible; no cover traffic); handshake
 anti-DoS (a responder spends a signature verification per connection); or
@@ -296,15 +302,16 @@ certifies $0$ bits. \\
 \code{frodo1344-kat} & 28/28: reference KAT counts 0--4 byte-for-byte, 20 random
 key exchanges, 20 tampered ciphertexts, implicit rejection equals
 $\mathrm{SHAKE256}(c \,\|\, s)$. \\
-\code{hybrid-suite} & 21/21: X448 + \mlkem{} + Ed25519 + ML-DSA-87 + \frodo{}
+\code{hybrid-suite} & 22/22: X448 + \mlkem{} + Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f + \frodo{}
 wrappers, combiner determinism, component/transcript sensitivity, label separation. \\
-\code{mesh-link --selftest} & 23/23: fixed tri-hybrid handshake, hybrid
-Ed25519 + ML-DSA-87 identity with both signatures over the full transcript,
-identities encrypted inside the handshake, forged-signature rejection, bilateral
-pin mismatch, replayed/tampered frame, inert legacy options, v1/v2/old-suite/
+\code{mesh-link --selftest} & 28/28: fixed tri-hybrid handshake, three-family
+identity with role/fingerprint-bound proof over $H_2$, responder-first encrypted
+identity reveal, self-fingerprint refusal, forged-signature rejection, bilateral
+pin mismatch, replayed/tampered frame, inert legacy options, v1/v2/v3/old-suite/
 2-of-3 hello rejection, TOFU mismatch. \\
-\code{pq-posture} & 47/47: live suite and PQ-identity metadata; fabric defaults
-to sealed; legacy lanes and HAWK banned from shipped code; claims and docs in sync. \\
+\code{pq-posture} & 53/53: live suite and identity metadata; fabric defaults
+to sealed; \code{/e91} without key material on loopback; legacy lanes and HAWK
+banned from shipped code; claims and docs in sync. \\
 \code{eshkol-ad} & 24/24: every derivative printed by the five vendored
 \code{.esk} modules matches an independent closed form or finite difference; the
 module's min-entropy bound and the gate's agree to $1.1\times10^{-16}$. \\
@@ -357,9 +364,14 @@ size~\cite{anthropic_hawk}, motivate reporting a lane instead of a label.
         WireGuard or Noise underneath.
   \item \textbf{Trust-on-first-use} pins whoever answers first. Out-of-band
         pinning is available and should be the default in any adversarial setting.
-  \item \textbf{The status port still publishes per-link key material}
-        (\code{/e91}). Closing it requires changing the console and the server
-        together; it is a known gap, not a fixed one.
+  \item \textbf{Identity privacy is partial.} The responder always reveals its
+        identity; an initiator reveals its identity only after the responder's
+        fingerprint matches its pin (out-of-band or stored TOFU pin), so a
+        first-contact TOFU peer still learns the initiator's identity.
+  \item \textbf{The E91 key surface is local by default.} \code{/e91} and
+        \code{/bench} carry no key material; the status and key-bearing control
+        channels bind to \code{127.0.0.1} unless the trusted-LAN flags
+        \code{--status-host} / \code{--control-host} are given.
   \item \textbf{The E91 fabric is a simulator}, and its keys are hashes of
         simulated bits. No physical device-independence is claimed.
   \item \textbf{The defense-field results} are seeded simulation over 69 trials,
@@ -379,9 +391,9 @@ node selfcheck.mjs                                  # 25 probes
 node node-tests/qkd-selfcheck.mjs                   # fabric + finite-key gate
 node node-tests/eshkol-ad.mjs                       # .esk AD vs closed forms
 node node-tests/frodo1344-kat.mjs                   # FrodoKEM-1344 KAT counts 0–4 + random/tamper
-node node-tests/hybrid-suite.mjs --selftest         # 21/21 primitives + combiner
-node node-tests/mesh-link.mjs --selftest            # 23/23 link properties
-node node-tests/pq-posture.mjs                      # 47/47 posture + claims
+node node-tests/hybrid-suite.mjs --selftest         # 22/22 primitives + combiner
+node node-tests/mesh-link.mjs --selftest            # 28/28 link properties
+node node-tests/pq-posture.mjs                      # 53/53 posture + claims
 SECMESH_LINK_DIR=/tmp/links node-tests/qkd-selfcheck.mjs
 \end{verbatim}
 This paper is built with \code{tectonic secmesh-architecture.tex} (or

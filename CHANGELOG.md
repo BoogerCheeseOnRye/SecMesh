@@ -4,7 +4,57 @@ Releases are date-stamped (`STABLE YYYY-MM-DD`) and ship as a tarball in
 [`releases/`](releases/). The repository is the source of truth; a release is a
 verified snapshot of it, not a separate code line.
 
-## Unreleased — 2026-12-24 (link protocol v3: PQ identity, encrypted identities)
+## Unreleased — 2026-12-24 (link protocol v4: bound proof, responder-first reveal, SLH-DSA, /e91 key leak closed)
+
+Follow-up to the second Claude review (2026-12-24, of commit `051f6be`). It
+found five new issues; all five are addressed here.
+
+### Changed (breaking: link protocol v4)
+
+- **Role and identity binding in the proof.** Both sides no longer sign the
+  bare transcript hash. The signed message is
+  `SHAKE256(64, "SecMesh-TriHybrid-v2|identity-proof" || lp(canon({v, suite,
+  role, peerRole, ownFp, peerFp})) || h2)`, bound to the signer's role, the
+  peer role and **both** fingerprints. A proof cannot be reflected back to its
+  signer or moved between roles/peers. A peer presenting this node's own
+  fingerprint is refused with `SELF_LINK`. `LINK_VERSION = 4`; v1–v3 hellos
+  are rejected (`BAD_HELLO`).
+- **Responder-first identity reveal.** The responder sends its `link-id`
+  frame first. The initiator verifies the responder's fingerprint (and any
+  pin) before sending its own `link-id`. A peer with a wrong pin sends only
+  its clear hello and no identity. `expectedFp` now also accepts a resolver
+  keyed by the peer's clear name, and `entangle-peer` passes one
+  (`--peer-key` or the stored TOFU pin), so the shipped peer enforces pins
+  before the initiator reveals its identity. TOFU first contact still reveals
+  identity to an active attacker; this limit is documented.
+- **Hash-based third identity signature.** Each node now also holds an
+  **SLH-DSA-SHA2-256f** key (FIPS 205, `<name>.slhdsa256f.key`, mode 0600),
+  mandatory alongside Ed25519 and ML-DSA-87. The fingerprint is SHA-256 over
+  all three SPKI public keys (`SecMesh-Identity-v4`, lengths 44/2614/82). The
+  handshake grows to ~211 KB and ~270 ms loopback because of the 49,856-byte
+  SLH-DSA signatures.
+- **`/e91` no longer publishes key material.** The `key` field is removed from
+  the `/e91` status response and from `/bench` in `node-tests/entangle-peer.mjs`.
+  `/e91` and the key-bearing control channel bind to `127.0.0.1` by default
+  (`--status-host` / `--control-host` override on a trusted LAN). The control
+  reply to the coordinator still carries the simulated E91 key so
+  `qkd-cluster` can derive its conference key; the console no longer derives a
+  remote conference key from `/e91`, and the in-browser simulator still shows
+  its own local key.
+- **`entangle-peer` status.** `/e91` adds `runtimeSlhDsa256f` and
+  `identityScheme: "ed25519+ml-dsa-87+slh-dsa-sha2-256f"`.
+- **Docs wording.** Identity privacy is described as partial with the
+  responder-first behaviour; the runtime floor names the tested build (Node
+  v24.22.1 / OpenSSL 3.5.9) and remains fail-closed; the module-lattice paper
+  is described as reported/pre-publication, not "forthcoming".
+- **Gates.** `hybrid-suite.mjs --selftest` 22/22, `mesh-link.mjs --selftest`
+  28/28, `pq-posture.mjs` 53/53.
+- **Docs.** Updated `docs/secmesh-trihybrid.md`, `docs/secmesh-pq-posture.md`
+  (new section 7 for the second review), `README.md`, `app/readme.html`,
+  `app/crosslab/security_defender.html`, and the architecture paper source
+  (PDF not rebuilt).
+
+## 2026-12-24 (link protocol v3: PQ identity, encrypted identities)
 
 Follow-up to the independent Claude free-tier measurement (2026-12-23). That
 measurement ranked SecMesh's key exchange ahead of the six compared projects on

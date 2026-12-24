@@ -17,7 +17,7 @@ import { createServer, connect as tcpConnect } from 'node:net';
 import { createServer as httpServe } from 'node:http';
 import { runLink } from './entangle-qkd.mjs';
 import {
-  loadIdentity, pinPeer, shortFp,
+  loadIdentity, pinPeer, pinnedFp, shortFp,
   handshakeInitiator, handshakeResponder, capabilities,
   SUITE_ID, KEX_LABEL, IDENTITY_SCHEME,
 } from './mesh-link.mjs';
@@ -30,12 +30,22 @@ function arg(name, def){
 const P_ENT = +arg('entangle', 7200);
 const P_CTL = +arg('control', P_ENT + 1000);
 const P_STA = +arg('status', P_CTL + 1);
+// /e91 is read-only telemetry and no longer carries key material; bind it to
+// loopback by default. Use --status-host 0.0.0.0 only on a trusted LAN when the
+// console runs on another machine.
+const STATUS_HOST = arg('status-host', '127.0.0.1');
+// The control channel hands the E91 link key back to the coordinator for the
+// conference-key computation, so it also binds to loopback by default. Use
+// --control-host 0.0.0.0 only for a trusted LAN coordinator without adb.
+const CONTROL_HOST = arg('control-host', '127.0.0.1');
 const NAME  = arg('name', 'node');
 // ── sealed link layer (default ON) ──────────────────────────────────────────
 // Every fabric link is an authenticated, encrypted channel with ONE fixed suite:
-// hybrid Ed25519 + ML-DSA-87 identity (exchanged inside the sealed channel) +
+// hybrid Ed25519 + ML-DSA-87 + SLH-DSA-SHA2-256f identity (exchanged inside the
+// sealed channel, responder-first, proof bound to role + both fingerprints) +
 // X448 ⊕ ML-KEM-1024 ⊕ FrodoKEM-1344-SHAKE, SHAKE256 + HKDF-SHA3-512 combiner,
-// AEAD frames with a strict counter. There is no
+// AEAD frames with a strict counter. /e91 carries no key material and binds to
+// 127.0.0.1 by default (--status-host overrides). There is no
 // allow-pq / require-pq switch and no classical fallback: a runtime that lacks
 // X448 or ML-KEM-1024 fails closed (SUITE_UNAVAILABLE). `--sealed 0` restores
 // the legacy cleartext newline-JSON wire ONLY for compatibility debugging; the
@@ -55,8 +65,16 @@ const EXPLICIT_PINS = (() => {
 const identity = SEALED ? loadIdentity({ dir: LINK_DIR || undefined, name: NAME }) : null;
 const caps = capabilities();
 
-/* Pin the peer we just authenticated: explicit --peer-key wins, otherwise TOFU
- * records the first fingerprint and refuses any later change. */
+/* Resolve the expected fingerprint from the peer's clear name: explicit
+ * --peer-key wins, otherwise the TOFU pin from known_links.json. Passed into
+ * the handshake so a pinned initiator checks the responder BEFORE sending its
+ * own link-id (responder-first reveal). */
+function pinFor(peerName){
+  if (!peerName) return undefined;
+  return EXPLICIT_PINS[peerName] || pinnedFp({ dir: LINK_DIR || undefined, name: peerName });
+}
+/* After the handshake, record the first fingerprint (TOFU). A mismatch was
+ * already rejected inside the handshake with PIN_MISMATCH. */
 function enforcePin(peerName, peerFp){
   if (!peerName || !peerFp) return;
   const explicit = EXPLICIT_PINS[peerName];
@@ -67,12 +85,12 @@ function enforcePin(peerName, peerFp){
   pinPeer({ dir: LINK_DIR || undefined, name: peerName, fp: peerFp });
 }
 async function sealResponder(sock){
-  const link = await handshakeResponder(sock, { identity, name: NAME });
+  const link = await handshakeResponder(sock, { identity, name: NAME, expectedFp: pinFor });
   await enforcePin(link.meta.peerName, link.meta.peerFp);
   return link;
 }
 async function sealInitiator(sock){
-  const link = await handshakeInitiator(sock, { identity, name: NAME });
+  const link = await handshakeInitiator(sock, { identity, name: NAME, expectedFp: pinFor });
   await enforcePin(link.meta.peerName, link.meta.peerFp);
   return link;
 }
@@ -151,12 +169,14 @@ const ctlSrv = createServer(sock => {
         peerFp: link ? link.meta.peerFp : null });
       peers.set(m.id, m.peer);
       if (link) link.close('done'); else c.destroy();
+      // Control reply to the coordinator only (loopback by default): carries the
+      // E91 link key for the conference key. HTTP /e91 and /bench carry no keys.
       sock.write(jsonFrame([JSON.stringify({ op: 'link', id: m.id, chsh: r.chsh, verdict: r.verdict, keyBits: r.keyBits, key: r.key, certBits: r.certBits, qber: r.qber, agreed: r.agreed, error: r.error, sealed: !!link, pq: link ? link.meta.pq : false, kex: link ? link.meta.kex : 'cleartext' }) ]));
       return;
     }
   });
 });
-ctlSrv.listen(P_CTL, '0.0.0.0', () => console.log(`entangle-peer ${NAME} control :${P_CTL} status http://0.0.0.0:${P_STA}/e91`));
+ctlSrv.listen(P_CTL, CONTROL_HOST, () => console.log(`entangle-peer ${NAME} control ${CONTROL_HOST}:${P_CTL} status http://${STATUS_HOST}:${P_STA}/e91`));
 
 // ── status for the Security Console streamdeck ────────────────────────────
 // POST /bench?n=<rounds>&eve=<0|1>  — re-run every link THIS peer initiates (the
@@ -182,7 +202,7 @@ async function bench(n, eve){
       pq: link ? link.meta.pq : false, kex: link ? link.meta.kex : 'cleartext',
       peerFp: link ? link.meta.peerFp : null });
     if (link) link.close('done'); else c.destroy();
-    out.push({ id, role: 'A', n, eve: peve, chsh: r.chsh, verdict: r.verdict, keyBits: r.keyBits, key: r.key, certBits: r.certBits, qber: r.qber, agreed: r.agreed, error: r.error, sealed: !!link, pq: link ? link.meta.pq : false, kex: link ? link.meta.kex : 'cleartext' });
+    out.push({ id, role: 'A', n, eve: peve, chsh: r.chsh, verdict: r.verdict, keyBits: r.keyBits, certBits: r.certBits, qber: r.qber, agreed: r.agreed, error: r.error, sealed: !!link, pq: link ? link.meta.pq : false, kex: link ? link.meta.kex : 'cleartext' });
   }
   return out;
 }
@@ -215,6 +235,7 @@ httpServe((req, res) => {
         runtimeX448: caps.x448,
         runtimeMlKem1024: caps.mlkem1024,
         runtimeMlDsa87: caps.mlDsa87,
+        runtimeSlhDsa256f: caps.slhDsa256f,
         runtimeFrodoKem: caps.frodokem ? '1344-shake-js' : 'missing',
         pqLinks: live.filter(l => l.pq).length,
         links: live.length,
@@ -222,10 +243,10 @@ httpServe((req, res) => {
       },
       links: live.map(l => ({
         link: l.id, role: l.role, peer: l.peer, n: l.n, eve: l.eve || 0,
-        chsh: l.chsh, verdict: l.verdict, keyBits: l.keyBits, key: l.key,
+        chsh: l.chsh, verdict: l.verdict, keyBits: l.keyBits,
         certBits: l.certBits, qber: l.qber, agreed: l.agreed, error: l.error,
         sealed: l.sealed !== false, pq: !!l.pq, kex: l.kex || 'cleartext', peerFp: l.peerFp ? shortFp(l.peerFp) : null,
       })),
     }));
   } else { res.statusCode = 404; res.end('{}'); }
-}).listen(P_STA, '0.0.0.0', () => console.log(`entangle-peer ${NAME} status http://0.0.0.0:${P_STA}/e91`));
+}).listen(P_STA, STATUS_HOST, () => console.log(`entangle-peer ${NAME} status http://${STATUS_HOST}:${P_STA}/e91`));

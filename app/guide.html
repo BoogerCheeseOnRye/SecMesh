@@ -532,22 +532,26 @@ node node-tests/qkd-cluster.mjs --self --nodes 8 --rounds 4000</pre>
     <p><b>Control node</b>: any always-on machine can drive the whole fabric — run <code>qkd-cluster.mjs</code> there with
       <code>--peers</code> (phones over wifi) or <code>--adb all</code> with the phones plugged in by USB, and it provisions,
       meshes, and tears down every node. The console is just another control surface: point its <b>mesh</b> field at that
-      node's <code>/e91</code> status ports.</p>
+      node's <code>/e91</code> status ports. Status and control bind to loopback by default, so for a console or
+      coordinator on another machine start LAN peers with <code>--status-host 0.0.0.0 --control-host 0.0.0.0</code> on a
+      trusted LAN (the <code>/e91</code> endpoint never carries key material).</p>
     <p><b>Console streamdeck</b> (⚙ → Security demo → <span class="key">⟠ Entangle</span>): the <b>Entanglement fabric</b> deck row
       — <span class="key">⟠</span> arms, <span class="key">⇆</span> rotates the round, <span class="key">⚑ Eve</span> arms the
-      disturbance watch, <span class="key">⌬</span> re-derives the conference key. Set the N peer <code>/e91</code> URLs in the
+      disturbance watch, <span class="key">⌬</span> re-derives the conference key in the built-in simulator. Set the N peer <code>/e91</code> URLs in the
       test suite's <b>mesh</b> field (defaults to the host supervisor's census-family status ports
       <code>127.0.0.1:20003 / 20006 / 20009 / 20012 / 20015</code> — peer <i>i</i> = <code>20003 + 3i</code>). On the world, each reachable peer appears as an orbiting mini-sphere joined by
       constellation links — <b>green</b> for honest KEY links, <b>red</b> for Eve ABORTs — so a full deployment reads as a map
       of every sphere working together at a glance. Under the deck, a live per-link readout shows the raw telemetry for each
       link — <b>KEY/ABORT · S</b> (Bell-CHSH) · <b>initiator/responder role · rounds · key bits</b> (e.g. 336 bits) · wire target ·
-      full derived key — plus a summary line (<b>peers · links · honest · aborts · S̄ · Σ bits · conference fingerprint</b>). So the
-      constellation is the picture and the readout is the receipt.
-      <b>Mesh Key</b> only lights when the hash of the honest keys derives
-      cleanly. <b>Bench ⟳</b> (input next to the deck) is the ramp-up control: it POSTs
+      key line (live peers report “not published”; the built-in simulator shows its local key) — plus a summary line
+      (<b>peers · links · honest · aborts · S̄ · Σ bits · conference fingerprint</b>). So the constellation is the picture and
+      the readout is the receipt.
+      <b>Mesh Key</b> lights only in the built-in simulator, where the hash of the honest keys derives cleanly; with live
+      peers it stays dark because <code>/e91</code> no longer publishes per-link keys. <b>Bench ⟳</b> (input next to the deck) is the ramp-up control: it POSTs
       <code>/bench?n=&lt;rounds&gt;</code> to every peer, and each re-runs the links it initiates at your length —
       longer runs ⇒ proportionally more bits (bits ≈ <b>n/9</b> per link, since each side picks base 0/1/2 and both
-      align ≈ 1/9 of the time); the secret actually shared is the SHA-256 of those corrected bits. Same S̄ at any
+      align ≈ 1/9 of the time); in the built-in simulator the secret actually shared is the SHA-256 of those corrected
+      bits (live peers do not publish it). Same S̄ at any
       length — the proof operator is length-independent.
       This is the data layer — sibling to the admission numbers above, not a competitor to them.</p>
 
