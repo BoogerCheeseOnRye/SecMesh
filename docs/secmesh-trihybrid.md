@@ -95,10 +95,18 @@ B -> A: b     = { v: 4, suite: "SecMesh-TriHybrid-v2", name, role: "B",
 ```
 B -> A: link-id = { op: "link-id", v: 4, suite, role: "B", fp,
                     id: { ed25519, mlDsa87, slhDsa256f } }   // SPKI DER, base64
-A       verifies B's key sizes, fingerprint, self-fingerprint and pin
+A       verifies B's key sizes, clear name, fingerprint, self-fingerprint and pin
 A -> B: link-id = { ..., role: "A", fp, id: { ... } }
 B       verifies A's key sizes, fingerprint, self-fingerprint and pin
 ```
+
+- **Expected peer name.** A dialler passes `expectedName` (the peer it means to
+  reach). The responder's clear `name` must equal it (`PEER_NAME_MISMATCH`
+  otherwise) before the dialler derives keys or reveals any identity. The pin
+  resolver is keyed by the **expected** name, never only by the name the peer
+  claims, so a rogue responder cannot pick an unpinned name and get TOFU
+  treatment. `entangle-peer` requires `expect=<peer>` on sealed dials
+  (`EXPECTED_NAME_REQUIRED`); `qkd-cluster` sends the target node name.
 
 - The responder reveals its identity first. The initiator sends nothing about
   its own identity until the responder's fingerprint matches its pin (and is
@@ -267,6 +275,6 @@ WebAssembly-accelerate without changing the wire format or combiner.
 ```bash
 node node-tests/frodo1344-kat.mjs        # reference KAT counts 0–4 + random/tamper + implicit rejection
 node node-tests/hybrid-suite.mjs --selftest  # primitives + combiner properties (22/22)
-node node-tests/mesh-link.mjs --selftest     # 28/28: fixed suite, 3-family identity, bound proof, pins, replay/tamper, downgrade rejection
+node node-tests/mesh-link.mjs --selftest     # 29/29: fixed suite, 3-family identity, bound proof, expected-name pins, replay/tamper, downgrade rejection
 node node-tests/pq-posture.mjs               # posture gate (no fallback, no HAWK, /e91 no keys, docs in sync)
 ```

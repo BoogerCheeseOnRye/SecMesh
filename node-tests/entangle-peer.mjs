@@ -89,8 +89,8 @@ async function sealResponder(sock){
   await enforcePin(link.meta.peerName, link.meta.peerFp);
   return link;
 }
-async function sealInitiator(sock){
-  const link = await handshakeInitiator(sock, { identity, name: NAME, expectedFp: pinFor });
+async function sealInitiator(sock, expectedName){
+  const link = await handshakeInitiator(sock, { identity, name: NAME, expectedName, expectedFp: pinFor });
   await enforcePin(link.meta.peerName, link.meta.peerFp);
   return link;
 }
@@ -154,13 +154,22 @@ const ctlSrv = createServer(sock => {
       return;
     }
     if (m.op === 'dial'){
+      // A sealed dial must say which peer it expects. Pins then resolve by that
+      // expected name, and the responder's clear name must match it; otherwise
+      // a rogue responder could pick an unpinned name and get TOFU treatment.
+      if (SEALED && (typeof m.expect !== 'string' || !m.expect)){
+        sock.write(jsonFrame([JSON.stringify({ op: 'link', id: m.id,
+          error: 'EXPECTED_NAME_REQUIRED: sealed dial requires expect=<peer name>',
+          sealed: false, pq: false, kex: 'none' })]));
+        return;
+      }
       const [h, pt] = m.peer.split(':');
       const c = tcpConnect({ host: h, port: +pt });
       await new Promise((res, rej) => { c.once('connect', res); c.once('error', rej); });
       let link = null, r;
       try{
         const send = SEALED ? null : makeSend(c), recv = SEALED ? null : makeRecv(c);
-        if (SEALED) link = await sealInitiator(c);
+        if (SEALED) link = await sealInitiator(c, m.expect);
         r = await (SEALED ? runLink('A', { id: m.id, n: m.n || 4000, eve: m.eve || 0 }, x => link.send(x), () => link.recv())
                           : runLink('A', { id: m.id, n: m.n || 4000, eve: m.eve || 0 }, send, recv));
       }catch(e){ r = { id: m.id, error: String(e) }; }

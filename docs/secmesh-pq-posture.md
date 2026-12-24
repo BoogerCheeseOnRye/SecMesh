@@ -11,7 +11,10 @@ found: identity proofs are now bound to role and **both** fingerprints, a peer
 presenting this node's own fingerprint is refused, the responder reveals its
 identity first, a third hash-based signature (**SLH-DSA-SHA2-256f**) is
 mandatory, and the `/e91` status endpoint no longer publishes key material and
-binds to loopback by default. The non-lattice KEM (HQC) is still queued.
+binds to loopback by default. The third review (same day, of v4) added
+expected-name pin binding so a rogue responder cannot pick an unpinned name.
+The non-lattice KEM (HQC) is still queued; the long-term plan is
+[`docs/secmesh-roadmap.md`](secmesh-roadmap.md).
 Full combiner specification:
 [`docs/secmesh-trihybrid.md`](secmesh-trihybrid.md).
 
@@ -102,7 +105,12 @@ four.
   clear: identities are exchanged only **encrypted inside the sealed channel**.
   The responder reveals its identity first (**responder-first** reveal); the
   initiator sends its identity only after the responder's fingerprint matches
-  its pin. Both sides then sign the full transcript hash `h2` together with
+  its pin. The dialler names the peer it expects; a sealed dial must send
+  `expect=<peer>` and a responder claiming another clear name is refused
+  (`PEER_NAME_MISMATCH`) before the initiator reveals anything. Pins resolve
+  by the **expected** name, never only by the name the responder claims, so a
+  rogue responder cannot pick an unpinned name and get TOFU treatment. Both
+  sides then sign the full transcript hash `h2` together with
   their role, the peer's role and **both** fingerprints; the receiver accepts
   the link only if **all three** signatures verify. A peer that presents this
   node's own fingerprint is refused (`SELF_LINK`), so a reflected proof cannot
@@ -123,8 +131,9 @@ four.
   sensitivity; `frodo1344-kat.mjs` checks KAT counts 0–4 and random/tamper
   cases; `mesh-link.mjs --selftest` proves pins, replay/tamper rejection,
   downgrade rejection, forged Ed25519/ML-DSA-87/SLH-DSA signature rejection,
-  self-fingerprint refusal, responder-first identity reveal, encrypted
-  identities and inert legacy options; `pq-posture.mjs` bans HAWK and legacy
+  expected-name pin binding (`PEER_NAME_MISMATCH`), self-fingerprint refusal,
+  responder-first identity reveal, encrypted identities and inert legacy
+  options; `pq-posture.mjs` bans HAWK and legacy
   lanes, checks the live suite and identity metadata, checks `/e91` has no key
   material and loopback binding, and fails if docs drift back to an unqualified
   claim or drop a mandatory primitive.
@@ -159,6 +168,12 @@ four.
   reused and a new `<name>.slhdsa256f.key` is generated beside them. Because
   the fingerprint now covers all three keys, previously pinned fingerprints no
   longer match and must be re-pinned (TOFU first contact or `--peer-key`).
+- **Pins need the expected name.** A sealed dial now requires `expect=<peer>`
+  (the coordinator sends it; `qkd-cluster` does this automatically). Without
+  it the dial fails closed (`EXPECTED_NAME_REQUIRED`). Pins resolve by that
+  expected name, and a responder whose clear name differs is refused
+  (`PEER_NAME_MISMATCH`). A TOFU peer with no pin still reveals identity on
+  first contact; the responder always reveals its identity.
 - **Runtime floor: a Node 24 build whose OpenSSL provides X448, ML-KEM-1024,
   ML-DSA-87 and SLH-DSA-SHA2-256f.** Tested on Node v24.22.1 (OpenSSL 3.5.9);
   earlier 24.x builds or other runtimes may lack these and fail closed with
@@ -172,7 +187,7 @@ four.
 ```bash
 node node-tests/frodo1344-kat.mjs            # KAT counts 0–4 + random/tamper + implicit rejection (28/28)
 node node-tests/hybrid-suite.mjs --selftest  # primitives + combiner properties (22/22)
-node node-tests/mesh-link.mjs --selftest     # fixed suite, 3-family identity, pins, replay, tamper, downgrade (28/28)
+node node-tests/mesh-link.mjs --selftest     # fixed suite, 3-family identity, expected-name pins, replay, tamper, downgrade (29/29)
 node node-tests/pq-posture.mjs               # suite + identity + claims + /e91 + no-HAWK + no-fallback gate
 SECMESH_LINK_DIR=/tmp/links node node-tests/qkd-selfcheck.mjs   # whole fabric over sealed links
 node node-tests/tls-hybrid.mjs               # PQ-hybrid TLS floor (external OpenSSL group)
@@ -214,8 +229,11 @@ issues. Status:
    self-fingerprint reflection.
 2. **Identity privacy was passive-only** — improved. The responder now reveals
    its identity first; the initiator reveals its own only after the responder's
-   fingerprint matches its pin. A TOFU peer with no pin still reveals its
-   identity to an active attacker; this is now stated in section 4.
+   fingerprint matches its pin. The third review then noted that pins were
+   looked up by the name the responder claims; sealed dials now require the
+   expected name (`expect`), resolve pins by it, and refuse a different name
+   (`PEER_NAME_MISMATCH`). A TOFU peer with no pin still reveals its identity
+   to an active attacker; this is stated in section 4.
 3. **`/e91` published per-link key material on `0.0.0.0`** — fixed. The `key`
    field is gone from `/e91` and `/bench`; `/e91` and the key-bearing control
    channel bind to `127.0.0.1` by default (`--status-host` / `--control-host`
@@ -233,7 +251,31 @@ issues. Status:
 The one remaining tracked non-crypto gap is that the Python package is still
 marked alpha.
 
-## 8. References
+## 8. Third review (2026-12-24) — expected-name pin binding
+
+Claude reviewed the v4 commit and confirmed the first three findings fixed from
+reading the code (it still could not run the handshake on Node 22). It found
+one remaining issue:
+
+- **Pins were looked up by the name the other side claims** (`pinFor(peerName)`).
+  A rogue responder could call itself a name with no pin, skip the pin check and
+  get TOFU treatment even when the dialler had an explicit `--peer-key` for the
+  intended peer. Fixed without a wire-format change: `handshakeInitiator` now
+  takes `expectedName`, checks the responder's clear name against it
+  (`PEER_NAME_MISMATCH`) before deriving keys or revealing identity, and passes
+  the expected name to the pin resolver. `entangle-peer` requires `expect=<peer>`
+  on sealed dials (`EXPECTED_NAME_REQUIRED` otherwise); `qkd-cluster` sends the
+  target node name. `mesh-link --selftest` now has 29 checks, including a rogue
+  responder that claims another name and receives only the initiator's hello.
+- Claude also noted the responder always shows its identity even when pinned;
+  this is documented as the server-like role. The minimum Node 24 minor that
+  ships ML-DSA-87 and SLH-DSA-SHA2-256f is still unconfirmed; the code fails
+  closed (`SUITE_UNAVAILABLE`). External review remains the main missing item.
+- The long-term plan (Node 24 test matrix, external review, HQC after its
+  standard is final, key storage/rotation, formal verification, audit) is in
+  [`docs/secmesh-roadmap.md`](secmesh-roadmap.md).
+
+## 9. References
 
 - Anthropic, *Discovering cryptographic weaknesses with Claude* (2026-07-28) — HAWK
   key recovery; Möbius Bridge reduced-round AES attack.
@@ -249,4 +291,7 @@ marked alpha.
   independent comparison and the five recommended upgrades above.
 - Claude (free tier), re-review of commit `051f6be`, 2026-12-24 — the five new
   issues fixed in protocol v4 (section 7).
+- Claude (free tier), review of the v4 commit, 2026-12-24 — expected-name pin
+  binding (section 8); shared analysis
+  <https://claude.ai/share/b702aaab-a0b9-4f08-a1af-459760aa16bb>.
 - `docs/secmesh-finite-key/` — the E91 finite-key gate and its error budget.

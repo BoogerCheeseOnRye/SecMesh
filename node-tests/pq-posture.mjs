@@ -158,6 +158,11 @@ live.close();
         /\.listen\(P_CTL, CONTROL_HOST/.test(peer),
     'entangle-peer binds /e91 status and the key-bearing control channel to loopback (127.0.0.1) by default');
   check(peer.includes('enforcePin'), 'peer pins the authenticated fingerprint (explicit or TOFU)');
+  const cluster = read('node-tests/qkd-cluster.mjs');
+  check(peer.includes('expectedName') && /sealInitiator\(c, m\.expect\)/.test(peer) &&
+        /EXPECTED_NAME_REQUIRED/.test(peer) && /expect: resp\.name/.test(cluster) &&
+        /PEER_NAME_MISMATCH/.test(read('node-tests/mesh-link.mjs')),
+    'sealed dial requires the expected peer name, resolves pins by it, and rejects a different claimed name');
   const qkd = read('node-tests/entangle-qkd.mjs');
   check(/import \{ createHash, randomInt \}/.test(qkd), 'E91 key bits come from the CSPRNG (randomInt), never Math.random');
 }
@@ -203,6 +208,10 @@ live.close();
       ['no fallback', 'documents the fail-closed no-fallback rule'],
     ]) check(doc.includes(needle), 'posture doc ' + label, 'posture doc missing "' + needle + '"');
 
+    const roadPath = 'docs/secmesh-roadmap.md';
+    check(exists(roadPath) && /HQC/.test(read(roadPath)) && /external review/i.test(read(roadPath)) &&
+          /Node 24/.test(read(roadPath)),
+      'long-term roadmap exists and tracks HQC, the Node 24 run and external review');
     const readme = read('README.md');
     check(/## Crypto posture/.test(readme), 'README has a Crypto posture section');
     check(readme.includes('mesh-link.mjs') && readme.includes('pq-posture.mjs'), 'README lists the link layer and this gate');
